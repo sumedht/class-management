@@ -74,10 +74,26 @@ export function LoginPage() {
               items={[
                 { value: 'owner', label: 'Owner' },
                 { value: 'teacher', label: 'Teacher' },
-                { value: 'parent', label: 'Parent' },
+                {
+                  value: 'parent',
+                  label: (
+                    <span>
+                      Parent{' '}
+                      <span className="ml-0.5 rounded-full bg-warn-50 px-1.5 text-[10px] font-semibold text-warn">
+                        Soon
+                      </span>
+                    </span>
+                  ),
+                },
               ]}
             />
           </div>
+          {as === 'parent' && (
+            <p role="status" className="rounded-lg bg-warn-50 px-3 py-2 text-xs text-warn">
+              The parent portal is coming soon. Until then, the office shares updates with you on
+              WhatsApp.
+            </p>
+          )}
           <Field label={l.user} htmlFor="username" error={errors.username?.message}>
             <Input
               id="username"

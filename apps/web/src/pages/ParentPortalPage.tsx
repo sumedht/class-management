@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { CalendarCheck, EyeOff, FileText, LogOut, Phone, Wallet } from 'lucide-react';
+import { CalendarCheck, Clock, EyeOff, FileText, LogOut, Phone, Wallet } from 'lucide-react';
 import { formatINR } from '@kc/shared';
 import { api } from '../api/client';
 import { useSession } from '../auth/useSession';
@@ -32,7 +32,10 @@ export function ParentPortalPage() {
       <header className="flex items-center gap-4 border-b border-line bg-white px-4 py-3 md:px-8">
         <img src="/logo.png" alt="Kshirsagar Classes" className="h-8" />
         <div className="flex-1" />
-        <Badge tone="muted">● Read-only</Badge>
+        <Badge tone="warn">Coming soon</Badge>
+        <span className="hidden sm:inline">
+          <Badge tone="muted">● Read-only</Badge>
+        </span>
         <div className="hidden text-right text-sm sm:block">
           <div className="font-semibold">{user?.name}</div>
           <div className="text-xs text-muted">Parent</div>
@@ -46,6 +49,19 @@ export function ParentPortalPage() {
         </button>
       </header>
       <main className="mx-auto max-w-5xl space-y-4 p-4 md:p-8">
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn"
+        >
+          <Clock className="mt-0.5 size-5 shrink-0" />
+          <div>
+            <div className="font-semibold">Parent portal · coming soon</div>
+            <div className="text-warn/90">
+              This is a preview. Parent sign-in opens after the first release; until then the office
+              shares updates on WhatsApp.
+            </div>
+          </div>
+        </div>
         {q.isPending ? (
           <>
             <Skeleton className="h-28" />
