@@ -1,0 +1,49 @@
+@import 'tailwindcss';
+
+/* Design tokens taken from the Figma SVG exports. */
+@theme {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-deva: 'Noto Sans Devanagari', 'Inter', sans-serif;
+
+  --color-brand: #075095;
+  --color-brand-dark: #053b6e;
+  --color-brand-50: #e6f0f9;
+  --color-brand-100: #c9e6f7;
+  --color-brand-200: #8fc3e6;
+
+  --color-accent: #c94f0c;
+  --color-accent-light: #f26e23;
+  --color-accent-50: #fdebdd;
+
+  --color-ink: #1f2937;
+  --color-ink-2: #475569;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-line-2: #cbd5e1;
+  --color-canvas: #f8fafc;
+  --color-subtle: #f1f5f9;
+
+  --color-ok: #16a34a;
+  --color-ok-50: #dcfce7;
+  --color-ok-dark: #0b7a3b;
+  --color-bad: #dc2626;
+  --color-bad-50: #fee2e2;
+  --color-warn: #d97706;
+  --color-warn-50: #fef3c7;
+  --color-wa: #25d366;
+  --color-wa-ink: #052e16;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  @apply bg-canvas font-sans text-ink antialiased;
+}
+.num {
+  @apply font-mono tabular-nums;
+}
