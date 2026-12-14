@@ -182,7 +182,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
       description: '',
       category: 'Misc',
       amount: '' as unknown as number,
-      date: new Date().toISOString().slice(0, 10),
+      date: new Date().toLocaleDateString('en-CA'),
       mode: 'UPI',
     },
   });
@@ -248,7 +248,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
           <Input
             id="date"
             type="date"
-            max={new Date().toISOString().slice(0, 10)}
+            max={new Date().toLocaleDateString('en-CA')}
             invalid={!!errors.date}
             {...register('date')}
           />

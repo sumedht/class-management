@@ -1,8 +1,9 @@
 import type { SessionUser } from '@kc/shared';
 
 /**
- * Who is signed in. Mock version keeps the user in storage; the real API will use an
- * httpOnly session cookie and this will hold only the user profile from GET /api/v1/me.
+ * Who is signed in, for routing and showing the right menus. The real proof of sign-in is the
+ * httpOnly session cookie the server sets; this only caches the profile from /api/v1/auth/me so
+ * the app can route instantly on reload. The server re-checks every request.
  */
 const KEY = 'kc.session';
 let current: SessionUser | null = read();
@@ -25,6 +26,10 @@ export const session = {
     sessionStorage.removeItem(KEY);
     if (user) (persist ? localStorage : sessionStorage).setItem(KEY, JSON.stringify(user));
     listeners.forEach((l) => l());
+  },
+  /** Updates the cached profile without changing where it is kept. */
+  refresh(user: SessionUser) {
+    this.set(user, localStorage.getItem(KEY) !== null || sessionStorage.getItem(KEY) === null);
   },
   subscribe(l: () => void) {
     listeners.add(l);

@@ -266,6 +266,113 @@ export interface Expense {
 }
 
 /* ------------------------------------------------------------------ */
+/* Screen responses (what each /api/v1 endpoint returns)              */
+/* ------------------------------------------------------------------ */
+
+/** Money in API responses is whole rupees; the database stores paise. */
+export interface DashboardData {
+  attendancePct: number;
+  activeStudents: number;
+  collectedMonth: number;
+  overdueTotal: number;
+  feeChart: { month: string; lakh: number; current: boolean }[];
+  overdue: DueItem[];
+  lowAttendance: StudentPublic[];
+}
+
+export interface AttendanceRow {
+  student: StudentPublic;
+  /** Marks before the chosen date, oldest first. */
+  last7: AttendanceMark[];
+  /** Saved mark for the chosen date, or 'P' when not marked yet. */
+  mark: AttendanceMark;
+  saved: boolean;
+}
+
+export interface AttendanceSaveResult {
+  present: number;
+  absent: number;
+  late: number;
+  absentIds: string[];
+}
+
+export interface MonthlyAttendanceRow {
+  student: StudentPublic;
+  present: number;
+  held: number;
+  pct: number;
+}
+
+export interface WaRecipient {
+  studentId: string;
+  studentName: string;
+  rollNo: string;
+  batchName: string;
+  guardianName: string;
+  phone: string;
+  consent: boolean;
+  dueAmount: number;
+  attendancePct: number;
+}
+
+export interface FeeSummary {
+  overdueTotal: number;
+  overdueCount: number;
+  overdueStudents: number;
+  dueSoonTotal: number;
+  dueSoonCount: number;
+  collectedMonth: number;
+  paymentsMonth: number;
+  outstandingYear: number;
+}
+
+export interface Ledger {
+  student: StudentForOwner;
+  installments: Installment[];
+  receipts: Receipt[];
+}
+
+export interface FinanceMonth {
+  collected: number;
+  salaries: number;
+  other: number;
+  profit: number;
+  byCategory: { category: string; amount: number }[];
+  entries: Expense[];
+}
+
+export interface ReportExport {
+  report: string;
+  format: 'Excel' | 'PDF';
+  createdAt: string;
+}
+
+export interface ParentTestResult {
+  id: string;
+  name: string;
+  subject: string;
+  date: string;
+  maxMarks: number;
+  marks: number | null;
+  rank: number | null;
+  of: number;
+  avg: number;
+}
+
+export interface ParentOverview {
+  student: StudentForOwner;
+  history: AttendanceMark[];
+  installments: Installment[];
+  receipts: Receipt[];
+  tests: ParentTestResult[];
+}
+
+/** Error body for every failed /api/v1 call. */
+export interface ApiErrorBody {
+  error: { code: string; message: string; fields?: Record<string, string> };
+}
+
+/* ------------------------------------------------------------------ */
 /* Formatting helpers                                                  */
 /* ------------------------------------------------------------------ */
 

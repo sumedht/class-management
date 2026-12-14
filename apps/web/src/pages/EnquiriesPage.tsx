@@ -36,7 +36,7 @@ import {
 } from '../components/ui';
 
 type Tab = 'today' | 'New' | 'Follow-up' | 'Demo class' | 'Admitted' | 'Not interested';
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => new Date().toLocaleDateString('en-CA');
 
 const stageTone = (s: Enquiry['stage']) =>
   s === 'Demo class'

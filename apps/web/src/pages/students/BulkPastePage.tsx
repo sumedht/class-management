@@ -42,11 +42,11 @@ function parse(text: string): Row[] {
     });
 }
 
-function check(rows: Row[], batchId: string): Checked[] {
+function check(rows: Row[], batchId: string, existing: Set<string>): Checked[] {
   const seen = new Set<string>();
   return rows.map((r) => {
     const roll = r.rollNo.toLowerCase();
-    if (roll && (seen.has(roll) || api.students.rollNoExists(r.rollNo))) {
+    if (roll && (seen.has(roll) || existing.has(roll))) {
       seen.add(roll);
       return { ...r, status: 'duplicate', problem: 'Duplicate roll no' };
     }
@@ -80,7 +80,12 @@ export function BulkPastePage() {
   const [consent, setConsent] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
 
-  const checked = useMemo(() => check(rows, batchId), [rows, batchId]);
+  const rollNos = useQuery({ queryKey: ['roll-numbers'], queryFn: api.students.rollNumbers });
+  const existing = useMemo(
+    () => new Set((rollNos.data ?? []).map((r) => r.toLowerCase())),
+    [rollNos.data],
+  );
+  const checked = useMemo(() => check(rows, batchId, existing), [rows, batchId, existing]);
   const ready = checked.filter((r) => r.status === 'ready');
   const errorsCount = checked.filter((r) => r.status === 'error').length;
   const dupCount = checked.filter((r) => r.status === 'duplicate').length;
@@ -93,6 +98,7 @@ export function BulkPastePage() {
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ['students'] });
       qc.invalidateQueries({ queryKey: ['batches'] });
+      qc.invalidateQueries({ queryKey: ['roll-numbers'] });
       toast(`Imported ${saved.length} students`, {
         sub: `${checked.length - saved.length} rows skipped`,
       });

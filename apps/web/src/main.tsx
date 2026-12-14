@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
-import { ApiError } from './api/client';
+import { ApiError, api } from './api/client';
 import { session } from './auth/session';
 import { ToastProvider } from './components/ui';
 import { createAppRouter } from './router';
@@ -30,6 +30,9 @@ const queryClient = new QueryClient({
 });
 
 const router = createAppRouter(queryClient);
+
+// Check the saved sign-in with the server before the first screen is chosen.
+if (session.get()) await api.auth.me();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
