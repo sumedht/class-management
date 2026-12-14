@@ -29,6 +29,11 @@ export function RecordPaymentModal({
   const toast = useToast();
   const navigate = useNavigate();
   const [formError, setFormError] = useState<string | null>(null);
+  // One key per opened form, so a double tap or a retry records the payment only once.
+  const [requestKey] = useState(
+    () =>
+      globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
   const ledger = useQuery({
     queryKey: ['ledger', studentId],
     queryFn: () => api.fees.ledger(studentId),
@@ -46,7 +51,7 @@ export function RecordPaymentModal({
     defaultValues: {
       amount: '' as unknown as number,
       mode: 'UPI',
-      date: new Date().toISOString().slice(0, 10),
+      date: new Date().toLocaleDateString('en-CA'), // YYYY-MM-DD in local time
       reference: '',
       sendWhatsapp: true,
     },
@@ -55,7 +60,7 @@ export function RecordPaymentModal({
   const amount = Number(useWatch({ control, name: 'amount' })) || 0;
 
   const save = useMutation({
-    mutationFn: (v: PaymentInput) => api.fees.recordPayment(studentId, v),
+    mutationFn: (v: PaymentInput) => api.fees.recordPayment(studentId, v, requestKey),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['ledger'] });
       qc.invalidateQueries({ queryKey: ['fees'] });
@@ -154,7 +159,7 @@ export function RecordPaymentModal({
               <Input
                 id="date"
                 type="date"
-                max={new Date().toISOString().slice(0, 10)}
+                max={new Date().toLocaleDateString('en-CA')}
                 invalid={!!errors.date}
                 {...register('date')}
               />

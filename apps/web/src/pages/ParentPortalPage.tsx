@@ -191,7 +191,7 @@ export function ParentPortalPage() {
                           <span className="num">{formatINR(i.amount)}</span>
                           {i.paid >= i.amount ? (
                             <Badge tone="ok">Paid</Badge>
-                          ) : i.dueDate < new Date().toISOString().slice(0, 10) ? (
+                          ) : i.dueDate < new Date().toLocaleDateString('en-CA') ? (
                             <Badge tone="bad">Overdue</Badge>
                           ) : (
                             <Badge tone="warn">Upcoming</Badge>

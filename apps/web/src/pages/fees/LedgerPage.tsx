@@ -37,7 +37,7 @@ export function LedgerPage() {
     );
 
   const { student: s, installments, receipts } = ledger.data;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('en-CA');
   return (
     <Page
       title={s.name}

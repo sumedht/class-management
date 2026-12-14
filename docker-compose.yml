@@ -1,0 +1,25 @@
+# Local development database. Production uses a managed PostgreSQL 17 (for example Supabase)
+# and only needs a different DATABASE_URL.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kc
+      POSTGRES_PASSWORD: kc_local_only
+      POSTGRES_DB: kshirsagar
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - kc-db:/var/lib/postgresql/data
+      - ./apps/api/docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U kc -d kshirsagar']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  kc-db:

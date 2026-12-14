@@ -9,6 +9,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Never answer API calls from the offline cache.
+      workbox: { navigateFallbackDenylist: [/^\/api\//] },
       includeAssets: ['logo.png', 'icon.svg'],
       manifest: {
         name: 'Kshirsagar Admin',
@@ -23,7 +25,10 @@ export default defineConfig({
     }),
   ],
   server: {
-    // The real API will live at /api/v1; proxy it here once the server exists.
-    // proxy: { '/api': 'http://localhost:3000' },
+    // The API (apps/api) runs on port 3000; same-origin proxy keeps the session cookie simple.
+    proxy: { '/api': process.env.API_URL ?? 'http://localhost:3000' },
+  },
+  preview: {
+    proxy: { '/api': process.env.API_URL ?? 'http://localhost:3000' },
   },
 });

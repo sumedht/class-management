@@ -71,7 +71,7 @@ const REPORTS = [
   },
 ];
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+const iso = (d: Date) => d.toLocaleDateString('en-CA');
 function rangeDates(r: Range): [string, string] {
   const now = new Date();
   const y = now.getFullYear();

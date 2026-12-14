@@ -22,7 +22,7 @@ import {
   useToast,
 } from '../components/ui';
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => new Date().toLocaleDateString('en-CA');
 const shiftIso = (days: number) => {
   const d = new Date();
   d.setDate(d.getDate() + days);

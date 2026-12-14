@@ -3,7 +3,15 @@
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "dev": "pnpm --filter @kc/web dev",
+    "dev": "pnpm --parallel --filter @kc/api --filter @kc/web dev",
+    "dev:web": "pnpm --filter @kc/web dev",
+    "dev:api": "pnpm --filter @kc/api dev",
+    "db:up": "docker compose up -d --wait db",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @kc/api db:migrate",
+    "db:seed": "pnpm --filter @kc/api db:seed",
+    "db:reset": "pnpm --filter @kc/api db:reset",
+    "test": "pnpm --filter @kc/api test",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "format": "prettier --write ."

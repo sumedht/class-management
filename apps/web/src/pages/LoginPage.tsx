@@ -5,8 +5,14 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Download, Eye, EyeOff, X } from 'lucide-react';
 import { type LoginInput, loginSchema } from '@kc/shared';
 import { ApiError, api } from '../api/client';
-import { DEMO_LOGINS } from '../api/mockData';
 import { Button, Field, Input, Segmented } from '../components/ui';
+
+/** Sign-ins created by `pnpm --filter @kc/api db:seed`. Shown only in development builds. */
+const DEMO_LOGINS = {
+  owner: { username: 'owner', password: 'owner123' },
+  teacher: { username: '9822012345', password: '1234' },
+  parent: { username: 'KC11A-003', password: '1234' },
+};
 
 type As = 'owner' | 'teacher' | 'parent';
 
