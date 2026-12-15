@@ -231,7 +231,7 @@ const realApi = {
   },
 };
 
-/** Demo builds (VITE_DEMO_MODE=true) use sample data and need no server. */
+/** Set by VITE_DATA_SOURCE ('api' or 'demo', see vite.config.ts): every screen uses `api`, so this one line picks real or sample data. */
 export const DEMO_MODE = __DEMO_MODE__;
 export const api: typeof realApi = DEMO_MODE ? demoApi : realApi;
 

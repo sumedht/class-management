@@ -51,13 +51,18 @@ pnpm --filter @kc/api db:generate   # after editing apps/api/src/db/schema.ts: w
 The dev build shows the right sign-in under the login form. The seed refuses to run when
 `NODE_ENV=production`, and there are no default passwords in production (see below).
 
-## Demo mode (Vercel)
+## Real data or sample data: one switch
 
-Vercel hosts only the web app. Until the API is hosted, Vercel builds run in **demo mode**: the app
-uses built-in sample data in the browser (`apps/web/src/api/demo.ts`), needs no server, saves nothing
-and resets on reload. The demo sign-ins above work there. Once the API is hosted, set
-`VITE_DEMO_MODE=false` in Vercel's environment variables and forward `/api/` to the API. To try demo
-mode locally: `VITE_DEMO_MODE=true pnpm dev:web`.
+`VITE_DATA_SOURCE` picks where every screen gets its data:
+
+| Value  | What happens                                                                      |
+| ------ | --------------------------------------------------------------------------------- |
+| `api`  | Real backend at `/api/v1` with the PostgreSQL database (default locally)          |
+| `demo` | Built-in sample data in the browser; no server, nothing saved (default on Vercel) |
+
+Set it where the web app is built: in Vercel under Project settings > Environment Variables (then
+redeploy), or locally in `apps/web/.env.local` or the shell, e.g. `VITE_DATA_SOURCE=demo pnpm dev:web`.
+When the API is hosted, set `VITE_DATA_SOURCE=api` in Vercel and forward `/api/` to the API.
 
 ## How the backend works
 

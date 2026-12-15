@@ -3,14 +3,18 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// Demo mode = sample data in the browser, no server. On by default for Vercel builds until the API
-// is hosted; set VITE_DEMO_MODE=false in Vercel then. Locally it is off unless VITE_DEMO_MODE=true.
-const demoMode =
-  process.env.VITE_DEMO_MODE === 'true' ||
-  (process.env.VERCEL === '1' && process.env.VITE_DEMO_MODE !== 'false');
+/**
+ * THE data switch: VITE_DATA_SOURCE = 'api' (real backend at /api/v1) or 'demo' (built-in sample
+ * data, no server, nothing saved). Change it in one place: the environment where the app is built
+ * (Vercel: Project settings > Environment Variables; locally: apps/web/.env.local or the shell).
+ * If it is not set: Vercel builds use 'demo' (no API is hosted yet), local builds use 'api'.
+ */
+const dataSource = process.env.VITE_DATA_SOURCE ?? (process.env.VERCEL === '1' ? 'demo' : 'api');
+if (dataSource !== 'api' && dataSource !== 'demo')
+  throw new Error(`VITE_DATA_SOURCE must be 'api' or 'demo', not '${dataSource}'`);
 
 export default defineConfig({
-  define: { __DEMO_MODE__: JSON.stringify(demoMode) },
+  define: { __DEMO_MODE__: JSON.stringify(dataSource === 'demo') },
   plugins: [
     react(),
     tailwindcss(),

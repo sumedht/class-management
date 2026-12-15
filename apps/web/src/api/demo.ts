@@ -1,5 +1,5 @@
 /**
- * DEMO MODE ONLY (VITE_DEMO_MODE=true): answers every call from in-memory sample data, so the
+ * DEMO MODE ONLY (VITE_DATA_SOURCE=demo): answers every call from in-memory sample data, so the
  * web app can be shown without a server (for example on a Vercel preview). Nothing is saved;
  * a reload resets it. The real app uses ./client.ts against the API.
  *
