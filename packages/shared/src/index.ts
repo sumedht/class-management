@@ -116,8 +116,33 @@ export const expenseSchema = z.object({
   amount: rupees,
   date: isoDate,
   mode: z.enum(PAYMENT_MODES),
+  /** false = owed but not paid yet (for example a pending salary). */
+  paid: z.boolean().default(true),
 });
 export type ExpenseInput = z.input<typeof expenseSchema>;
+
+/** Marking an unpaid entry as paid. */
+export const expensePaySchema = z.object({
+  date: isoDate,
+  mode: z.enum(PAYMENT_MODES),
+});
+export type ExpensePayInput = z.input<typeof expensePaySchema>;
+
+/** Changing an enquiry's stage and next follow-up. */
+export const enquiryUpdateSchema = z.object({
+  stage: z.enum(ENQUIRY_STAGES),
+  nextFollowUp: isoDate,
+});
+export type EnquiryUpdateInput = z.input<typeof enquiryUpdateSchema>;
+
+/** A student's whole installment plan, replaced in one go. Payments are re-applied oldest first. */
+export const installmentPlanSchema = z.object({
+  installments: z
+    .array(z.object({ dueDate: isoDate, amount: rupees }))
+    .min(1, 'Keep at least one installment')
+    .max(24, 'Use at most 24 installments'),
+});
+export type InstallmentPlanInput = z.input<typeof installmentPlanSchema>;
 
 export const testSchema = z.object({
   name: requiredText('Test name'),
@@ -336,15 +361,117 @@ export interface FinanceMonth {
   collected: number;
   salaries: number;
   other: number;
+  /** Owed but not paid yet (pending salaries), including earlier months. */
+  unpaid: number;
   profit: number;
   byCategory: { category: string; amount: number }[];
   entries: Expense[];
 }
 
-export interface ReportExport {
-  report: string;
-  format: 'Excel' | 'PDF';
-  createdAt: string;
+/* ------------------------------------------------------------------ reports */
+
+export const REPORT_KEYS = [
+  'fees',
+  'dues',
+  'attendance',
+  'tests',
+  'enquiries',
+  'pnl',
+  'students',
+  'receipts',
+] as const;
+export type ReportKey = (typeof REPORT_KEYS)[number];
+export type ReportFormat = 'Excel' | 'PDF';
+
+export const REPORTS: Record<
+  ReportKey,
+  { name: string; desc: string; pdf: boolean; byBatch: boolean; byDate: boolean }
+> = {
+  fees: {
+    name: 'Fee collection',
+    desc: 'Every payment with receipt no, mode and batch',
+    pdf: true,
+    byBatch: true,
+    byDate: true,
+  },
+  dues: {
+    name: 'Outstanding dues',
+    desc: 'Unpaid installments due by the end date, per student',
+    pdf: true,
+    byBatch: true,
+    byDate: true,
+  },
+  attendance: {
+    name: 'Attendance register',
+    desc: 'Classes held, present, late, absent and % per student',
+    pdf: true,
+    byBatch: true,
+    byDate: true,
+  },
+  tests: {
+    name: 'Test results',
+    desc: 'Marks and rank for each test',
+    pdf: true,
+    byBatch: true,
+    byDate: true,
+  },
+  enquiries: {
+    name: 'Enquiry conversion',
+    desc: 'Leads by source, stage and admission rate',
+    pdf: true,
+    byBatch: false,
+    byDate: true,
+  },
+  pnl: {
+    name: 'Profit & loss',
+    desc: 'Fees minus salaries and expenses, by month',
+    pdf: true,
+    byBatch: false,
+    byDate: true,
+  },
+  students: {
+    name: 'Student master list',
+    desc: 'Roll no, batch, parent contact, fee plan',
+    pdf: false,
+    byBatch: true,
+    byDate: false,
+  },
+  receipts: {
+    name: 'Receipt register',
+    desc: 'Numbered receipt log for your CA',
+    pdf: true,
+    byBatch: true,
+    byDate: true,
+  },
+};
+
+export const reportQuerySchema = z
+  .object({
+    from: isoDate,
+    to: isoDate,
+    batchId: z.string().optional(),
+    format: z.enum(['Excel', 'PDF']),
+  })
+  .refine((q) => q.from <= q.to, { path: ['from'], message: 'Start date must be before end date' });
+export type ReportQuery = z.input<typeof reportQuerySchema>;
+
+export type ReportCell = string | number | null;
+export interface ReportColumn {
+  key: string;
+  label: string;
+  type: 'text' | 'money' | 'date' | 'number' | 'pct';
+}
+/** A report as a plain table. The web app turns it into the Excel or PDF file. */
+export interface ReportTable {
+  key: ReportKey;
+  title: string;
+  /** e.g. "1 Dec 2026 – 31 Dec 2026 · All batches" */
+  subtitle: string;
+  columns: ReportColumn[];
+  rows: Record<string, ReportCell>[];
+  /** Sums shown in a bold last row, keyed like the columns. */
+  totals?: Record<string, ReportCell>;
+  generatedAt: string;
 }
 
 export interface ParentTestResult {
@@ -376,6 +503,7 @@ export interface ApiErrorBody {
 /* Formatting helpers                                                  */
 /* ------------------------------------------------------------------ */
 
-export const formatINR = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+export const formatINR = (n: number) =>
+  (n < 0 ? '-₹' : '₹') + Math.abs(Math.round(n)).toLocaleString('en-IN');
 
 export const formatLakh = (n: number) => '₹' + (n / 100_000).toFixed(2).replace(/\.?0+$/, '') + 'L';

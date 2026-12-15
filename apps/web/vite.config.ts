@@ -21,7 +21,12 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       // Never answer API calls from the offline cache.
-      workbox: { navigateFallbackDenylist: [/^\/api\//] },
+      workbox: {
+        navigateFallbackDenylist: [/^\/api\//],
+        // The Excel/PDF libraries (~2.5 MB) load only when someone downloads a file; don't
+        // make every install fetch them up front.
+        globIgnores: ['**/exceljs*.js', '**/pdfmake*.js', '**/vfs_fonts*.js'],
+      },
       includeAssets: ['logo.png', 'icon.svg'],
       manifest: {
         name: 'Kshirsagar Admin',

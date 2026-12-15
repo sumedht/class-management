@@ -5,6 +5,7 @@ import { Check, Download, MessageCircle } from 'lucide-react';
 import type { AttendanceMark } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { useSession } from '../auth/useSession';
+import { exportReport } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
 import {
   Avatar,
@@ -338,9 +339,9 @@ function MonthlyReport(props: BatchProps) {
             variant="secondary"
             size="sm"
             onClick={() =>
-              api.reports
-                .export('Attendance register', 'Excel')
-                .then(() => toast('Excel ready', { sub: 'Attendance register' }))
+              exportReport('attendance', 'Excel', { batchId })
+                .then(() => toast('Excel downloaded', { sub: 'Attendance register · this month' }))
+                .catch(() => toast('Could not make the file. Try again.', { tone: 'bad' }))
             }
           >
             <Download className="size-4" /> Export to Excel

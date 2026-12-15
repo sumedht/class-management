@@ -390,7 +390,7 @@ export const expenses: Expense[] = [
   },
   {
     id: 'x8',
-    date: '',
+    date: daysFromToday(-1),
     description: 'Salary · Neha Kulkarni',
     category: 'Salary',
     mode: 'Bank Transfer',
@@ -399,7 +399,7 @@ export const expenses: Expense[] = [
   },
   {
     id: 'x9',
-    date: '',
+    date: daysFromToday(-1),
     description: 'Salary · Amit Shirke',
     category: 'Salary',
     mode: 'Bank Transfer',

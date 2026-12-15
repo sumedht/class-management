@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -13,75 +13,31 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { api } from '../api/client';
+import {
+  REPORTS,
+  REPORT_KEYS,
+  type ReportFormat,
+  type ReportKey,
+  type ReportTable,
+} from '@kc/shared';
+import { ApiError, api } from '../api/client';
+import { downloadReport } from '../lib/files';
+import { type Range, rangeDates } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
 import { Badge, Button, Card, Chip, Field, Input, Select, useToast } from '../components/ui';
 
-type Range = 'month' | 'last' | 'quarter' | 'fy';
-type Export = { report: string; format: 'Excel' | 'PDF'; createdAt: string };
+type Done = { key: ReportKey; format: ReportFormat; at: string; rows: number; table: ReportTable };
 
-const REPORTS = [
-  {
-    name: 'Fee collection',
-    desc: 'Every payment with receipt no, mode and batch',
-    icon: <Wallet className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Outstanding dues',
-    desc: 'Overdue and upcoming installments per student',
-    icon: <AlertTriangle className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Attendance register',
-    desc: 'Monthly P/A/L grid, % and below-75% list',
-    icon: <CalendarCheck className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Test results',
-    desc: 'Marks, rank and average for each test',
-    icon: <BookOpen className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Enquiry conversion',
-    desc: 'Leads by source, stage and admission rate',
-    icon: <UserPlus className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Profit & loss',
-    desc: 'Fees minus salaries and expenses, by month',
-    icon: <IndianRupee className="size-5" />,
-    pdf: true,
-  },
-  {
-    name: 'Student master list',
-    desc: 'Roll no, batch, parent contact, fee plan',
-    icon: <Users className="size-5" />,
-    pdf: false,
-  },
-  {
-    name: 'Receipt register',
-    desc: 'Numbered receipt log for your CA',
-    icon: <ReceiptText className="size-5" />,
-    pdf: true,
-  },
-];
-
-const iso = (d: Date) => d.toLocaleDateString('en-CA');
-function rangeDates(r: Range): [string, string] {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  if (r === 'month') return [iso(new Date(y, m, 1)), iso(new Date(y, m + 1, 0))];
-  if (r === 'last') return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
-  if (r === 'quarter') return [iso(new Date(y, m - 2, 1)), iso(new Date(y, m + 1, 0))];
-  const fyStart = m >= 3 ? y : y - 1; // Indian FY: April to March
-  return [iso(new Date(fyStart, 3, 1)), iso(new Date(fyStart + 1, 2, 31))];
-}
+const ICONS: Record<ReportKey, ReactNode> = {
+  fees: <Wallet className="size-5" />,
+  dues: <AlertTriangle className="size-5" />,
+  attendance: <CalendarCheck className="size-5" />,
+  tests: <BookOpen className="size-5" />,
+  enquiries: <UserPlus className="size-5" />,
+  pnl: <IndianRupee className="size-5" />,
+  students: <Users className="size-5" />,
+  receipts: <ReceiptText className="size-5" />,
+};
 
 export function ReportsPage() {
   const toast = useToast();
@@ -89,19 +45,30 @@ export function ReportsPage() {
   const [range, setRange] = useState<Range>('month');
   const [[from, to], setDates] = useState(rangeDates('month'));
   const [batchId, setBatchId] = useState('');
-  const [recent, setRecent] = useState<Export[]>([]);
+  const [recent, setRecent] = useState<Done[]>([]);
   const rangeError = from > to ? 'Start date must be before end date' : null;
 
   const exp = useMutation({
-    mutationFn: ({ report, format }: { report: string; format: 'Excel' | 'PDF' }) =>
-      api.reports.export(report, format),
+    mutationFn: async ({ key, format }: { key: ReportKey; format: ReportFormat }) => {
+      const table = await api.reports.get(key, {
+        from,
+        to,
+        format,
+        batchId: batchId || undefined,
+      });
+      await downloadReport(table, format);
+      return { key, format, at: new Date().toISOString(), rows: table.rows.length, table };
+    },
     onSuccess: (r) => {
       setRecent((x) => [r, ...x].slice(0, 6));
-      toast(`${r.format} ready · ${r.report}`, {
-        sub: 'Download will work once the server is connected',
+      toast(`${r.format} downloaded · ${REPORTS[r.key].name}`, {
+        sub: r.rows ? `${r.rows} rows` : 'Nothing in this range, so the file is empty',
       });
     },
-    onError: () => toast('Export failed. Try again.', { tone: 'bad' }),
+    onError: (e) =>
+      toast(e instanceof ApiError ? e.message : 'Could not make the file. Try again.', {
+        tone: 'bad',
+      }),
   });
 
   return (
@@ -162,35 +129,41 @@ export function ReportsPage() {
       </Card>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {REPORTS.map((r) => (
-          <Card key={r.name} className="flex flex-col p-4">
-            <span className="grid size-10 place-items-center rounded-lg bg-brand-50 text-brand">
-              {r.icon}
-            </span>
-            <div className="mt-3 font-semibold">{r.name}</div>
-            <div className="flex-1 text-xs text-muted">{r.desc}</div>
-            <div className="mt-3 flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!!rangeError}
-                onClick={() => exp.mutate({ report: r.name, format: 'Excel' })}
-              >
-                <FileSpreadsheet className="size-4" /> Excel
-              </Button>
-              {r.pdf && (
+        {REPORT_KEYS.map((key) => {
+          const r = REPORTS[key];
+          const busy = exp.isPending && exp.variables?.key === key;
+          return (
+            <Card key={key} className="flex flex-col p-4">
+              <span className="grid size-10 place-items-center rounded-lg bg-brand-50 text-brand">
+                {ICONS[key]}
+              </span>
+              <div className="mt-3 font-semibold">{r.name}</div>
+              <div className="flex-1 text-xs text-muted">{r.desc}</div>
+              <div className="mt-3 flex gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!!rangeError}
-                  onClick={() => exp.mutate({ report: r.name, format: 'PDF' })}
+                  disabled={!!rangeError || exp.isPending}
+                  loading={busy && exp.variables?.format === 'Excel'}
+                  onClick={() => exp.mutate({ key, format: 'Excel' })}
                 >
-                  <FileText className="size-4" /> PDF
+                  <FileSpreadsheet className="size-4" /> Excel
                 </Button>
-              )}
-            </div>
-          </Card>
-        ))}
+                {r.pdf && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!!rangeError || exp.isPending}
+                    loading={busy && exp.variables?.format === 'PDF'}
+                    onClick={() => exp.mutate({ key, format: 'PDF' })}
+                  >
+                    <FileText className="size-4" /> PDF
+                  </Button>
+                )}
+              </div>
+            </Card>
+          );
+        })}
       </div>
 
       <Card className="mt-5">
@@ -201,22 +174,33 @@ export function ReportsPage() {
           <ul className="divide-y divide-line">
             {exp.isPending && (
               <li className="flex items-center gap-3 p-3 text-sm">
-                <span className="flex-1">{exp.variables?.report}</span>
+                <span className="flex-1">{REPORTS[exp.variables!.key].name}</span>
                 <span className="text-xs text-muted">Generating…</span>
               </li>
             )}
             {recent.map((r, i) => (
               <li key={i} className="flex items-center gap-3 p-3 text-sm">
-                <span className="flex-1">{r.report}</span>
+                <span className="flex-1">
+                  {REPORTS[r.key].name}
+                  <span className="block text-xs text-muted">{r.table.subtitle}</span>
+                </span>
                 <Badge tone={r.format === 'Excel' ? 'ok' : 'bad'}>{r.format}</Badge>
-                <span className="w-24 text-xs text-muted">
-                  {new Date(r.createdAt).toLocaleTimeString('en-IN', {
+                <span className="w-20 text-xs text-muted">
+                  {new Date(r.at).toLocaleTimeString('en-IN', {
                     hour: 'numeric',
                     minute: '2-digit',
                   })}
                 </span>
-                <Button size="sm" variant="ghost" disabled>
-                  <Download className="size-4" /> Download
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    downloadReport(r.table, r.format).catch(() =>
+                      toast('Could not make the file. Try again.', { tone: 'bad' }),
+                    )
+                  }
+                >
+                  <Download className="size-4" /> Again
                 </Button>
               </li>
             ))}

@@ -28,6 +28,7 @@ import {
   Tabs,
   useToast,
 } from '../../components/ui';
+import { exportReport } from '../../lib/exportReport';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { StudentPicker } from './StudentPicker';
 
@@ -57,9 +58,11 @@ export function FeesPage() {
           <Button
             variant="secondary"
             onClick={() =>
-              api.reports
-                .export('Outstanding dues', 'Excel')
-                .then(() => toast('Excel ready', { sub: 'Outstanding dues' }))
+              exportReport('dues', 'Excel', { range: 'fy' })
+                .then(() =>
+                  toast('Excel downloaded', { sub: 'Outstanding dues · this financial year' }),
+                )
+                .catch(() => toast('Could not make the file. Try again.', { tone: 'bad' }))
             }
           >
             <Download className="size-4" /> Export

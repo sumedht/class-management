@@ -5,12 +5,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Plus, TrendingUp, Users, Wallet } from 'lucide-react';
 import {
   EXPENSE_CATEGORIES,
+  type Expense,
   type ExpenseInput,
   PAYMENT_MODES,
+  type PaymentMode,
   expenseSchema,
   formatINR,
 } from '@kc/shared';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
 import {
   Badge,
@@ -33,6 +35,7 @@ export function FinancePage() {
   const q = useQuery({ queryKey: ['finance'], queryFn: api.finance.month });
   const [filter, setFilter] = useState<'all' | 'salary' | 'expense'>('all');
   const [adding, setAdding] = useState(false);
+  const [paying, setPaying] = useState<Expense | null>(null);
   const month = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
   return (
@@ -41,7 +44,9 @@ export function FinancePage() {
       subtitle="Fees collected minus everything you spend = what you actually keep"
       actions={
         <>
-          <Input readOnly value={month} className="w-40" aria-label="Month" />
+          <div className="w-44">
+            <Input readOnly value={month} aria-label="Month" />
+          </div>
           <Button variant="accent" onClick={() => setAdding(true)}>
             <Plus className="size-4" /> Add expense
           </Button>
@@ -69,6 +74,13 @@ export function FinancePage() {
               label="Salaries"
               icon={<Users className="size-4" />}
               value={formatINR(q.data.salaries)}
+              sub={
+                q.data.unpaid > 0 ? (
+                  <span className="text-warn">{formatINR(q.data.unpaid)} still to pay</span>
+                ) : (
+                  'All paid'
+                )
+              }
             />
             <StatCard
               label="Other expenses"
@@ -86,7 +98,11 @@ export function FinancePage() {
                   {formatINR(q.data.profit)}
                 </span>
               }
-              sub={`${Math.round((q.data.profit / q.data.collected) * 100)}% margin`}
+              sub={
+                q.data.collected
+                  ? `${Math.round((q.data.profit / q.data.collected) * 100)}% margin`
+                  : undefined
+              }
             />
           </div>
           <div className="grid gap-4 lg:grid-cols-[1fr_1.6fr]">
@@ -138,7 +154,7 @@ export function FinancePage() {
                     {rows.map((e) => (
                       <li key={e.id} className="flex items-center gap-3 p-3 text-sm">
                         <span className="num w-14 text-xs text-muted">
-                          {e.date
+                          {e.paid && e.date
                             ? new Date(e.date).toLocaleDateString('en-IN', {
                                 day: 'numeric',
                                 month: 'short',
@@ -152,7 +168,16 @@ export function FinancePage() {
                           </div>
                         </div>
                         <span className="num">{formatINR(e.amount)}</span>
-                        <Badge tone={e.paid ? 'ok' : 'warn'}>{e.paid ? 'Paid' : 'Unpaid'}</Badge>
+                        {e.paid ? (
+                          <Badge tone="ok">Paid</Badge>
+                        ) : (
+                          <>
+                            <Badge tone="warn">Unpaid</Badge>
+                            <Button size="sm" variant="secondary" onClick={() => setPaying(e)}>
+                              Mark paid
+                            </Button>
+                          </>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -163,6 +188,7 @@ export function FinancePage() {
         </>
       )}
       {adding && <AddExpenseModal onClose={() => setAdding(false)} />}
+      {paying && <MarkPaidModal entry={paying} onClose={() => setPaying(null)} />}
     </Page>
   );
 }
@@ -175,6 +201,8 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
     register,
     handleSubmit,
     setError,
+    watch,
+    setValue,
     formState: { errors },
   } = useForm<ExpenseInput>({
     resolver: zodResolver(expenseSchema),
@@ -184,13 +212,17 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
       amount: '' as unknown as number,
       date: new Date().toLocaleDateString('en-CA'),
       mode: 'UPI',
+      paid: true,
     },
   });
+  const unpaid = watch('paid') === false;
   const m = useMutation({
     mutationFn: api.finance.addExpense,
-    onSuccess: () => {
+    onSuccess: (e) => {
       qc.invalidateQueries({ queryKey: ['finance'] });
-      toast('Expense added');
+      toast(e.paid ? 'Expense added' : 'Added as unpaid', {
+        sub: e.paid ? undefined : 'Mark it paid from the list when you pay',
+      });
       onClose();
     },
     onError: (e) => setFormError(applyFieldErrors(e, setError as never)),
@@ -211,7 +243,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
             loading={m.isPending}
             onClick={handleSubmit((v) => m.mutate(v))}
           >
-            Save expense
+            {unpaid ? 'Save as unpaid' : 'Save expense'}
           </Button>
         </>
       }
@@ -244,7 +276,20 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
             {...register('amount')}
           />
         </Field>
-        <Field label="Date *" htmlFor="date" error={errors.date?.message}>
+        <label className="col-span-2 flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-4 accent-brand"
+            checked={unpaid}
+            onChange={(e) => setValue('paid', !e.target.checked)}
+          />
+          Not paid yet (for example a salary due at month end)
+        </label>
+        <Field
+          label={unpaid ? 'Entry date *' : 'Date *'}
+          htmlFor="date"
+          error={errors.date?.message}
+        >
           <Input
             id="date"
             type="date"
@@ -253,19 +298,97 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
             {...register('date')}
           />
         </Field>
-        <Field label="Paid by" htmlFor="mode">
-          <Select id="mode" {...register('mode')}>
-            {PAYMENT_MODES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </Select>
-        </Field>
+        {!unpaid && (
+          <Field label="Paid by" htmlFor="mode">
+            <Select id="mode" {...register('mode')}>
+              {PAYMENT_MODES.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </Select>
+          </Field>
+        )}
         {formError && (
           <div role="alert" className="col-span-2 rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad">
             {formError}
           </div>
         )}
       </form>
+    </Modal>
+  );
+}
+
+/** Pay a pending salary or bill: pick the day and how it was paid. */
+function MarkPaidModal({ entry, onClose }: { entry: Expense; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const today = new Date().toLocaleDateString('en-CA');
+  const [date, setDate] = useState(today);
+  const [mode, setMode] = useState<PaymentMode>(entry.mode);
+  const [err, setErr] = useState<string | null>(null);
+  const m = useMutation({
+    mutationFn: () => api.finance.payExpense(entry.id, { date, mode }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['finance'] });
+      toast('Marked paid', { sub: `${entry.description} · ${formatINR(entry.amount)}` });
+      onClose();
+    },
+    onError: (e) =>
+      setErr(
+        e instanceof ApiError
+          ? (Object.values(e.fieldErrors ?? {})[0] ?? e.message)
+          : 'Could not save. Try again.',
+      ),
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Mark as paid"
+      subtitle={`${entry.description} · ${formatINR(entry.amount)}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="accent"
+            className="flex-1"
+            loading={m.isPending}
+            disabled={!date}
+            onClick={() => m.mutate()}
+          >
+            Mark paid
+          </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Paid on" htmlFor="paid-on">
+          <Input
+            id="paid-on"
+            type="date"
+            max={today}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </Field>
+        <Field label="Paid by" htmlFor="paid-mode">
+          <Select
+            id="paid-mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as PaymentMode)}
+          >
+            {PAYMENT_MODES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      {err && (
+        <div role="alert" className="mt-3 rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad">
+          {err}
+        </div>
+      )}
     </Modal>
   );
 }

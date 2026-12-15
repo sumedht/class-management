@@ -1,23 +1,26 @@
 /** Owner-only office screens: enquiries, staff, expenses, reports. */
 import {
   enquirySchema,
+  enquiryUpdateSchema,
+  expensePaySchema,
   expenseSchema,
   staffSchema,
   type Enquiry,
   type EnquiryInput,
+  type EnquiryUpdateInput,
   type Expense,
   type ExpenseInput,
+  type ExpensePayInput,
   type FinanceMonth,
-  type ReportExport,
   type StaffInput,
   type StaffMember,
 } from '@kc/shared';
-import { and, between, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, between, desc, eq, inArray, isNull, lt, ne, or } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { hashSecret, newPin, requireOwner, revokeSessions, type Actor } from '../lib/auth';
 import { addDays, addMonths, friendlyStamp, monthStart, today } from '../lib/dates';
-import { invalid, notFound, parse } from '../lib/errors';
+import { conflict, invalid, notFound, parse } from '../lib/errors';
 import { modeFromDb, modeToDb, toPaise, toRupees } from '../lib/money';
 import { collectedSince } from './fees';
 import { isUuid } from './common';
@@ -80,6 +83,30 @@ export async function createEnquiry(db: DbOrTx, actor: Actor | null, input: Enqu
     })
     .returning();
   await audit(db, a, 'enquiry.create', { type: 'enquiry', id: e!.id });
+  return toEnquiry(e!);
+}
+
+export async function updateEnquiry(
+  db: DbOrTx,
+  actor: Actor | null,
+  id: string,
+  input: EnquiryUpdateInput,
+) {
+  const a = requireOwner(actor);
+  const data = parse(enquiryUpdateSchema, input);
+  const before = await getEnquiry(db, a, id);
+  const [e] = await db
+    .update(enquiries)
+    .set({ stage: data.stage, nextFollowUp: data.nextFollowUp })
+    .where(eq(enquiries.id, before.id))
+    .returning();
+  await audit(
+    db,
+    a,
+    'enquiry.update',
+    { type: 'enquiry', id: before.id },
+    { before: { stage: before.stage, nextFollowUp: before.nextFollowUp }, after: data },
+  );
   return toEnquiry(e!);
 }
 
@@ -218,7 +245,7 @@ const toExpense = (e: typeof expenses.$inferSelect): Expense => ({
   category: e.category as Expense['category'],
   mode: modeFromDb(e.mode),
   amount: toRupees(e.amountPaise),
-  paid: true,
+  paid: e.paid,
 });
 
 export async function financeMonth(db: DbOrTx, actor: Actor | null): Promise<FinanceMonth> {
@@ -228,18 +255,32 @@ export async function financeMonth(db: DbOrTx, actor: Actor | null): Promise<Fin
   const rows = await db
     .select()
     .from(expenses)
-    .where(and(isNull(expenses.deletedAt), between(expenses.spentOn, from, to)))
-    .orderBy(desc(expenses.spentOn), desc(expenses.createdAt));
+    // This month's entries, plus anything still unpaid from earlier months.
+    .where(
+      and(
+        isNull(expenses.deletedAt),
+        or(
+          between(expenses.spentOn, from, to),
+          and(eq(expenses.paid, false), lt(expenses.spentOn, from)),
+        ),
+      ),
+    )
+    .orderBy(desc(expenses.paid), desc(expenses.spentOn), desc(expenses.createdAt));
   const entries = rows.map(toExpense);
+  // Totals count what belongs to this month (paid or still owed); older unpaid entries are
+  // listed so they are not forgotten, and counted only in `unpaid`.
+  const inMonth = entries.filter((e) => e.date >= from);
   const collected = (await collectedSince(db, from)).total;
-  const salaries = entries.filter((e) => e.category === 'Salary').reduce((s, e) => s + e.amount, 0);
-  const other = entries.filter((e) => e.category !== 'Salary').reduce((s, e) => s + e.amount, 0);
+  const sum = (xs: Expense[]) => xs.reduce((s, e) => s + e.amount, 0);
+  const salaries = sum(inMonth.filter((e) => e.category === 'Salary'));
+  const other = sum(inMonth.filter((e) => e.category !== 'Salary'));
   const byCategory = new Map<string, number>();
-  entries.forEach((e) => byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amount));
+  inMonth.forEach((e) => byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amount));
   return {
     collected,
     salaries,
     other,
+    unpaid: sum(entries.filter((e) => !e.paid)),
     profit: collected - salaries - other,
     byCategory: [...byCategory.entries()]
       .map(([category, amount]) => ({ category, amount }))
@@ -251,9 +292,11 @@ export async function financeMonth(db: DbOrTx, actor: Actor | null): Promise<Fin
 export async function addExpense(db: DbOrTx, actor: Actor | null, input: ExpenseInput) {
   const a = requireOwner(actor);
   const data = parse(expenseSchema, input);
+  if (data.date > today()) throw invalid({ date: 'Date cannot be in the future' });
   const [e] = await db
     .insert(expenses)
     .values({
+      paid: data.paid,
       spentOn: data.date,
       description: data.description,
       category: data.category,
@@ -266,22 +309,33 @@ export async function addExpense(db: DbOrTx, actor: Actor | null, input: Expense
   return toExpense(e!);
 }
 
-/** Placeholder until Excel/PDF generation is built (Phase 3): records the request only. */
-export async function exportReport(
+/** Marks an unpaid entry (for example a pending salary) as paid on a day, by a mode. */
+export async function payExpense(
   db: DbOrTx,
   actor: Actor | null,
-  report: unknown,
-  format: unknown,
-): Promise<ReportExport> {
+  id: string,
+  input: ExpensePayInput,
+) {
   const a = requireOwner(actor);
-  if (typeof report !== 'string' || !report.trim()) throw invalid({ report: 'Pick a report' });
-  if (format !== 'Excel' && format !== 'PDF') throw invalid({ format: 'Pick Excel or PDF' });
+  const data = parse(expensePaySchema, input);
+  if (data.date > today()) throw invalid({ date: 'Date cannot be in the future' });
+  if (!isUuid(id)) throw notFound('Entry');
+  const e = await db.query.expenses.findFirst({
+    where: and(eq(expenses.id, id), isNull(expenses.deletedAt)),
+  });
+  if (!e) throw notFound('Entry');
+  if (e.paid) throw conflict('This entry is already paid.');
+  const [row] = await db
+    .update(expenses)
+    .set({ paid: true, spentOn: data.date, mode: modeToDb(data.mode) })
+    .where(eq(expenses.id, e.id))
+    .returning();
   await audit(
     db,
     a,
-    'report.export',
-    { type: 'report', id: report.slice(0, 80) },
-    { after: { format } },
+    'expense.pay',
+    { type: 'expense', id: e.id },
+    { before: { paid: false }, after: data },
   );
-  return { report: report.slice(0, 80), format, createdAt: new Date().toISOString() };
+  return toExpense(row!);
 }

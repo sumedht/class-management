@@ -119,7 +119,7 @@ const ENQUIRIES = [
   ['Ketan Pawar', 'Pawar family', '9822110022', '11th JEE', 'Walk-in', 'Admitted', -10],
 ] as const;
 
-const EXPENSES: [number, string, ExpenseInput['category'], PaymentMode, number][] = [
+const EXPENSES: [number, string, ExpenseInput['category'], PaymentMode, number, boolean?][] = [
   [0, 'Salary · Sushma Joshi', 'Salary', 'Bank Transfer', 85000],
   [0, 'Salary · Rahul Patwardhan', 'Salary', 'Bank Transfer', 80000],
   [-2, 'Instagram ads · admissions', 'Marketing', 'UPI', 18000],
@@ -127,6 +127,8 @@ const EXPENSES: [number, string, ExpenseInput['category'], PaymentMode, number][
   [-9, 'Rent · this month', 'Rent', 'Cheque', 80000],
   [-9, 'Electricity bill', 'Electricity', 'UPI', 15000],
   [-11, 'Internet & software', 'Internet', 'UPI', 18000],
+  [0, 'Salary · Neha Kulkarni', 'Salary', 'Bank Transfer', 82000, false],
+  [0, 'Salary · Amit Shirke', 'Salary', 'Bank Transfer', 24000, false],
 ];
 
 export async function seed(db: Db) {
@@ -241,16 +243,14 @@ export async function seed(db: Db) {
         .returning();
       await db.insert(schema.studentGuardians).values({ studentId: s!.id, guardianId: g!.id });
       const dues = [-90, DUE_SOON.includes(roll) ? 4 : -14, 63];
-      await db
-        .insert(schema.feeInstallments)
-        .values(
-          dues.map((d, k) => ({
-            studentId: s!.id,
-            seq: k + 1,
-            dueDate: addDays(day0, d),
-            amountPaise: 3_000_000,
-          })),
-        );
+      await db.insert(schema.feeInstallments).values(
+        dues.map((d, k) => ({
+          studentId: s!.id,
+          seq: k + 1,
+          dueDate: addDays(day0, d),
+          amountPaise: 3_000_000,
+        })),
+      );
       studentIds[b.key]!.push(s!.id);
       for (let paidSoFar = 0; paidSoFar < paid; paidSoFar += 30000)
         paymentsToMake.push({ id: s!.id, amount: 30000 });
@@ -328,8 +328,15 @@ export async function seed(db: Db) {
     if (stage !== 'New')
       await db.update(schema.enquiries).set({ stage }).where(eq(schema.enquiries.id, e.id));
   }
-  for (const [d, description, category, mode, amount] of EXPENSES)
-    await addExpense(db, actor, { date: addDays(day0, d), description, category, mode, amount });
+  for (const [d, description, category, mode, amount, paid = true] of EXPENSES)
+    await addExpense(db, actor, {
+      date: addDays(day0, d),
+      description,
+      category,
+      mode,
+      amount,
+      paid,
+    });
 
   return { students: Object.values(studentIds).flat().length, payments: dated.length };
 }

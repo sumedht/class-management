@@ -18,11 +18,17 @@ import {
   type Batch,
   type DueItem,
   type EnquiryInput,
+  type EnquiryUpdateInput,
   type ExpenseInput,
+  type ExpensePayInput,
   type Installment,
+  type InstallmentPlanInput,
   type LoginInput,
   type PaymentInput,
   type Receipt,
+  type ReportKey,
+  type ReportQuery,
+  type ReportTable,
   type SessionUser,
   type StaffInput,
   type Student,
@@ -31,14 +37,19 @@ import {
   type StudentPublic,
   type TestInput,
   enquirySchema,
+  enquiryUpdateSchema,
+  expensePaySchema,
   expenseSchema,
+  installmentPlanSchema,
   paymentSchema,
+  reportQuerySchema,
   staffSchema,
   studentSchema,
   testSchema,
 } from '@kc/shared';
 import { session } from '../auth/session';
 import * as db from './mockData';
+import { buildDemoReport } from './demoReports';
 
 import { ApiError } from './errors';
 
@@ -80,13 +91,26 @@ function toPublic(s: StudentForOwner): StudentPublic {
   return { id, name, rollNo, batchId, batchName, attendancePct, status };
 }
 
-function installmentsFor(s: StudentForOwner): Installment[] {
+/** Plans edited in this session; everyone else has the standard 3-installment plan. */
+const plans: Record<string, { no: number; amount: number; dueDate: string }[]> = {};
+
+function planFor(s: StudentForOwner) {
+  return (
+    plans[s.id] ??
+    db.INSTALLMENT_PLAN.map((p) => ({
+      ...p,
+      dueDate: db.DUE_SOON_IDS.includes(s.id) && p.no === 2 ? db.daysFromToday(4) : p.dueDate,
+    }))
+  );
+}
+
+/** Payments fill installments oldest first, as on the server. */
+export function installmentsFor(s: StudentForOwner): Installment[] {
   let left = s.paid;
-  return db.INSTALLMENT_PLAN.map((p) => {
+  return planFor(s).map((p) => {
     const paid = Math.min(left, p.amount);
     left -= paid;
-    const dueDate = db.DUE_SOON_IDS.includes(s.id) && p.no === 2 ? db.daysFromToday(4) : p.dueDate;
-    return { ...p, dueDate, paid };
+    return { ...p, paid };
   });
 }
 
@@ -94,13 +118,14 @@ const daysBetween = (a: string, b: Date) =>
   Math.round((b.getTime() - new Date(a + 'T00:00:00').getTime()) / 86_400_000);
 
 function duesFor(s: StudentForOwner): DueItem[] {
-  return installmentsFor(s)
+  const all = installmentsFor(s);
+  return all
     .filter((i) => i.paid < i.amount)
     .map((i) => ({
       studentId: s.id,
       studentName: s.name,
       batchName: s.batchName,
-      installment: `Inst ${i.no} of ${db.INSTALLMENT_PLAN.length}`,
+      installment: `Inst ${i.no} of ${all.length}`,
       dueDate: i.dueDate,
       amount: i.amount - i.paid,
       daysOverdue: daysBetween(i.dueDate, db.TODAY),
@@ -451,6 +476,32 @@ export const demoApi = {
           receipts: db.receipts.filter((r) => r.studentId === s.id),
         };
       }),
+    updatePlan: (studentId: string, input: InstallmentPlanInput) =>
+      mock(() => {
+        requireOwner();
+        const s =
+          db.students.find((x) => x.id.toLowerCase() === studentId.toLowerCase()) ??
+          notFound('Student');
+        const data = validate<ReturnType<typeof installmentPlanSchema.parse>>(
+          installmentPlanSchema,
+          input,
+        );
+        const total = data.installments.reduce((a, i) => a + i.amount, 0);
+        if (total < s.paid)
+          throw new ApiError(422, 'Please fix the highlighted fields.', {
+            installments: `The plan totals less than the ₹${s.paid.toLocaleString('en-IN')} already paid`,
+          });
+        plans[s.id] = [...data.installments]
+          .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+          .map((i, n) => ({ no: n + 1, amount: i.amount, dueDate: i.dueDate }));
+        s.totalFee = total;
+        refreshFeeStatus(s);
+        return {
+          student: s,
+          installments: installmentsFor(s),
+          receipts: db.receipts.filter((r) => r.studentId === s.id),
+        };
+      }),
     recordPayment: (studentId: string, input: PaymentInput, _requestKey?: string) =>
       mock((): Receipt => {
         requireOwner();
@@ -478,7 +529,7 @@ export const demoApi = {
           mode: data.mode,
           reference: data.reference,
           date: data.date,
-          installmentLabel: next ? `#${next.no} of 3` : 'Fully paid',
+          installmentLabel: next ? `Inst ${next.no} of ${installmentsFor(s).length}` : 'Fully paid',
           totalFee: s.totalFee,
           paidToDate: s.paid,
         };
@@ -584,6 +635,17 @@ export const demoApi = {
       }),
     get: (id: string) =>
       mock(() => (requireOwner(), db.enquiries.find((e) => e.id === id) ?? notFound('Enquiry'))),
+    update: (id: string, input: EnquiryUpdateInput) =>
+      mock(() => {
+        requireOwner();
+        const e = db.enquiries.find((x) => x.id === id) ?? notFound('Enquiry');
+        const data = validate<ReturnType<typeof enquiryUpdateSchema.parse>>(
+          enquiryUpdateSchema,
+          input,
+        );
+        Object.assign(e, data);
+        return { ...e };
+      }),
   },
 
   staff: {
@@ -625,12 +687,9 @@ export const demoApi = {
       mock(() => {
         requireOwner();
         const collected = 1_845_000;
-        const salaries = db.expenses
-          .filter((e) => e.category === 'Salary')
-          .reduce((a, e) => a + e.amount, 0);
-        const other = db.expenses
-          .filter((e) => e.category !== 'Salary')
-          .reduce((a, e) => a + e.amount, 0);
+        const sum = (xs: typeof db.expenses) => xs.reduce((a, e) => a + e.amount, 0);
+        const salaries = sum(db.expenses.filter((e) => e.category === 'Salary'));
+        const other = sum(db.expenses.filter((e) => e.category !== 'Salary'));
         const byCategory = new Map<string, number>();
         db.expenses.forEach((e) =>
           byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amount),
@@ -639,26 +698,50 @@ export const demoApi = {
           collected,
           salaries,
           other,
+          unpaid: sum(db.expenses.filter((e) => !e.paid)),
           profit: collected - salaries - other,
           byCategory: [...byCategory.entries()]
             .map(([category, amount]) => ({ category, amount }))
             .sort((a, b) => b.amount - a.amount),
-          entries: [...db.expenses],
+          entries: [...db.expenses].sort(
+            (a, b) => Number(b.paid) - Number(a.paid) || b.date.localeCompare(a.date),
+          ),
         };
       }),
     addExpense: (input: ExpenseInput) =>
       mock(() => {
         requireOwner();
         const data = validate<ReturnType<typeof expenseSchema.parse>>(expenseSchema, input);
-        const e = { ...data, id: 'x' + Date.now(), paid: true };
+        if (daysBetween(data.date, db.TODAY) < 0)
+          throw new ApiError(422, 'Please fix the highlighted fields.', {
+            date: 'Date cannot be in the future',
+          });
+        const e = { ...data, id: 'x' + Date.now() };
         db.expenses.unshift(e);
         return e;
+      }),
+    payExpense: (id: string, input: ExpensePayInput) =>
+      mock(() => {
+        requireOwner();
+        const data = validate<ReturnType<typeof expensePaySchema.parse>>(expensePaySchema, input);
+        if (daysBetween(data.date, db.TODAY) < 0)
+          throw new ApiError(422, 'Please fix the highlighted fields.', {
+            date: 'Date cannot be in the future',
+          });
+        const e = db.expenses.find((x) => x.id === id) ?? notFound('Entry');
+        if (e.paid) throw new ApiError(409, 'This entry is already paid.');
+        Object.assign(e, { paid: true, date: data.date, mode: data.mode });
+        return { ...e };
       }),
   },
 
   reports: {
-    export: (report: string, format: 'Excel' | 'PDF') =>
-      mock(() => (requireOwner(), { report, format, createdAt: new Date().toISOString() })),
+    get: (key: ReportKey, query: ReportQuery) =>
+      mock((): ReportTable => {
+        requireOwner();
+        const q = validate<ReturnType<typeof reportQuerySchema.parse>>(reportQuerySchema, query);
+        return buildDemoReport(key, q, installmentsFor);
+      }),
   },
 
   parent: {
