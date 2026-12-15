@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Ban, Download, MessageCircle, Printer, ReceiptText, Search } from 'lucide-react';
 import { type Receipt, formatINR } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
-import { downloadReceiptPdf } from '../../lib/files';
+import { type SavedFile, downloadReceiptPdf, warmUpFiles } from '../../lib/files';
 import { inWords } from '../../lib/inWords';
 import {
   Badge,
@@ -104,6 +104,9 @@ function ReceiptDetail({ no }: { no: string }) {
   const toast = useToast();
   const [voiding, setVoiding] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdf, setPdf] = useState<SavedFile | null>(null);
+  useEffect(warmUpFiles, []);
+  useEffect(() => setPdf(null), [no]);
   const r = useQuery({ queryKey: ['receipts', 'one', no], queryFn: () => api.receipts.get(no) });
   if (r.isPending)
     return (
@@ -132,7 +135,9 @@ function ReceiptDetail({ no }: { no: string }) {
           onClick={async () => {
             setPdfBusy(true);
             try {
-              await downloadReceiptPdf(x);
+              const f = await downloadReceiptPdf(x);
+              setPdf(f);
+              toast(`Saved ${f.name}`, { sub: 'In your Downloads folder' });
             } catch {
               toast('Could not make the PDF. Try again.', { tone: 'bad' });
             } finally {
@@ -142,6 +147,15 @@ function ReceiptDetail({ no }: { no: string }) {
         >
           <Download className="size-4" /> Download PDF
         </Button>
+        {pdf && (
+          <a
+            href={pdf.url}
+            download={pdf.name}
+            className="inline-flex h-8 items-center rounded-lg px-2 text-xs font-semibold text-brand underline"
+          >
+            Didn't save? Click here
+          </a>
+        )}
         <Button variant="secondary" size="sm" onClick={() => window.print()}>
           <Printer className="size-4" /> Print
         </Button>

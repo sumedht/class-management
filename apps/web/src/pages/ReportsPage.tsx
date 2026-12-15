@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -21,12 +21,19 @@ import {
   type ReportTable,
 } from '@kc/shared';
 import { ApiError, api } from '../api/client';
-import { downloadReport } from '../lib/files';
+import { type SavedFile, downloadReport, warmUpFiles } from '../lib/files';
 import { type Range, rangeDates } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
 import { Badge, Button, Card, Chip, Field, Input, Select, useToast } from '../components/ui';
 
-type Done = { key: ReportKey; format: ReportFormat; at: string; rows: number; table: ReportTable };
+type Done = {
+  key: ReportKey;
+  format: ReportFormat;
+  at: string;
+  rows: number;
+  table: ReportTable;
+  file: SavedFile;
+};
 
 const ICONS: Record<ReportKey, ReactNode> = {
   fees: <Wallet className="size-5" />,
@@ -47,6 +54,7 @@ export function ReportsPage() {
   const [batchId, setBatchId] = useState('');
   const [recent, setRecent] = useState<Done[]>([]);
   const rangeError = from > to ? 'Start date must be before end date' : null;
+  useEffect(warmUpFiles, []);
 
   const exp = useMutation({
     mutationFn: async ({ key, format }: { key: ReportKey; format: ReportFormat }) => {
@@ -56,13 +64,13 @@ export function ReportsPage() {
         format,
         batchId: batchId || undefined,
       });
-      await downloadReport(table, format);
-      return { key, format, at: new Date().toISOString(), rows: table.rows.length, table };
+      const file = await downloadReport(table, format);
+      return { key, format, at: new Date().toISOString(), rows: table.rows.length, table, file };
     },
     onSuccess: (r) => {
       setRecent((x) => [r, ...x].slice(0, 6));
-      toast(`${r.format} downloaded · ${REPORTS[r.key].name}`, {
-        sub: r.rows ? `${r.rows} rows` : 'Nothing in this range, so the file is empty',
+      toast(`Saved ${r.file.name}`, {
+        sub: `In your Downloads folder${r.rows ? '' : ' (nothing in this range)'}. Not there? Use Download under Recent exports.`,
       });
     },
     onError: (e) =>
@@ -191,17 +199,13 @@ export function ReportsPage() {
                     minute: '2-digit',
                   })}
                 </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    downloadReport(r.table, r.format).catch(() =>
-                      toast('Could not make the file. Try again.', { tone: 'bad' }),
-                    )
-                  }
+                <a
+                  href={r.file.url}
+                  download={r.file.name}
+                  className="inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-semibold text-brand hover:bg-brand-50"
                 >
-                  <Download className="size-4" /> Again
-                </Button>
+                  <Download className="size-4" /> Download
+                </a>
               </li>
             ))}
           </ul>

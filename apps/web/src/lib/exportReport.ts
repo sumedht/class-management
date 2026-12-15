@@ -24,6 +24,5 @@ export async function exportReport(
 ) {
   const [from, to] = rangeDates(opts.range ?? 'month');
   const table = await api.reports.get(key, { from, to, format, batchId: opts.batchId });
-  await downloadReport(table, format);
-  return table;
+  return { table, file: await downloadReport(table, format) };
 }
