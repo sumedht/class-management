@@ -94,7 +94,11 @@ async function http<T>(
   try {
     body = await res.json();
   } catch {
-    /* not JSON */
+    // Not our JSON error shape: the API itself is not running or not connected to this site.
+    throw new ApiError(
+      res.status,
+      'Cannot reach the server. Check that the API is running, then try again.',
+    );
   }
   throw new ApiError(
     res.status,
