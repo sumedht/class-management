@@ -52,15 +52,40 @@ function cellText(c: ReportColumn, v: ReportCell): string {
 const fileName = (t: ReportTable, ext: string) =>
   `${t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${new Date().toLocaleDateString('en-CA')}.${ext}`;
 
-function save(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
+/** A finished file: `url` stays valid so the screen can offer a plain Download link too. */
+export interface SavedFile {
+  url: string;
+  name: string;
+}
+
+/**
+ * Starts the browser download. Some browsers (Safari especially) skip or ask about a download
+ * that starts a while after the click, so screens also show the file as a normal link.
+ */
+export function saveFile(f: SavedFile) {
   const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
+  a.href = f.url;
+  a.download = f.name;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  setTimeout(() => a.remove(), 1000);
+}
+
+function save(blob: Blob, name: string): SavedFile {
+  const f = { url: URL.createObjectURL(blob), name };
+  saveFile(f);
+  // Keep it for the Download link; freed after 30 minutes.
+  setTimeout(() => URL.revokeObjectURL(f.url), 30 * 60_000);
+  return f;
+}
+
+/** Loads the Excel/PDF code ahead of a click, so the download starts right after it. */
+export function warmUpFiles() {
+  void import('exceljs').catch(() => {});
+  void pdfMake().catch(() => {});
+  void logo();
 }
 
 /* ------------------------------------------------------------------ Excel */
@@ -130,7 +155,9 @@ export async function reportToExcel(t: ReportTable): Promise<Blob> {
 
 /* ------------------------------------------------------------------ PDF */
 
-async function pdfMake() {
+let pdfCache: ReturnType<typeof loadPdfMake> | null = null;
+const pdfMake = () => (pdfCache ??= loadPdfMake());
+async function loadPdfMake() {
   const [{ default: pdf }, { default: vfs }] = await Promise.all([
     import('pdfmake/build/pdfmake'),
     import('pdfmake/build/vfs_fonts'),
@@ -240,9 +267,9 @@ export async function reportToPdf(t: ReportTable): Promise<Blob> {
   return pdf.createPdf(doc).getBlob();
 }
 
-export async function downloadReport(t: ReportTable, format: ReportFormat) {
-  if (format === 'Excel') save(await reportToExcel(t), fileName(t, 'xlsx'));
-  else save(await reportToPdf(t), fileName(t, 'pdf'));
+export async function downloadReport(t: ReportTable, format: ReportFormat): Promise<SavedFile> {
+  if (format === 'Excel') return save(await reportToExcel(t), fileName(t, 'xlsx'));
+  return save(await reportToPdf(t), fileName(t, 'pdf'));
 }
 
 /* ------------------------------------------------------------------ receipt PDF */
@@ -324,6 +351,6 @@ export async function receiptToPdf(r: Receipt): Promise<Blob> {
   return pdf.createPdf(doc).getBlob();
 }
 
-export async function downloadReceiptPdf(r: Receipt) {
-  save(await receiptToPdf(r), `receipt-${r.no}.pdf`);
+export async function downloadReceiptPdf(r: Receipt): Promise<SavedFile> {
+  return save(await receiptToPdf(r), `receipt-${r.no}.pdf`);
 }

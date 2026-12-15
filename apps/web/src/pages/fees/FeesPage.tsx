@@ -59,8 +59,8 @@ export function FeesPage() {
             variant="secondary"
             onClick={() =>
               exportReport('dues', 'Excel', { range: 'fy' })
-                .then(() =>
-                  toast('Excel downloaded', { sub: 'Outstanding dues · this financial year' }),
+                .then(({ file }) =>
+                  toast(`Saved ${file.name}`, { sub: 'In your Downloads folder' }),
                 )
                 .catch(() => toast('Could not make the file. Try again.', { tone: 'bad' }))
             }

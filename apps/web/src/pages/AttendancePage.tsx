@@ -340,7 +340,9 @@ function MonthlyReport(props: BatchProps) {
             size="sm"
             onClick={() =>
               exportReport('attendance', 'Excel', { batchId })
-                .then(() => toast('Excel downloaded', { sub: 'Attendance register · this month' }))
+                .then(({ file }) =>
+                  toast(`Saved ${file.name}`, { sub: 'In your Downloads folder' }),
+                )
                 .catch(() => toast('Could not make the file. Try again.', { tone: 'bad' }))
             }
           >
