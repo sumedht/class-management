@@ -3,7 +3,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Demo mode = sample data in the browser, no server. On by default for Vercel builds until the API
+// is hosted; set VITE_DEMO_MODE=false in Vercel then. Locally it is off unless VITE_DEMO_MODE=true.
+const demoMode =
+  process.env.VITE_DEMO_MODE === 'true' ||
+  (process.env.VERCEL === '1' && process.env.VITE_DEMO_MODE !== 'false');
+
 export default defineConfig({
+  define: { __DEMO_MODE__: JSON.stringify(demoMode) },
   plugins: [
     react(),
     tailwindcss(),

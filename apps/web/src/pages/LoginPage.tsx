@@ -4,10 +4,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Download, Eye, EyeOff, X } from 'lucide-react';
 import { type LoginInput, loginSchema } from '@kc/shared';
-import { ApiError, api } from '../api/client';
+import { ApiError, DEMO_MODE, api } from '../api/client';
 import { Button, Field, Input, Segmented } from '../components/ui';
 
-/** Sign-ins created by `pnpm --filter @kc/api db:seed`. Shown only in development builds. */
+/** Sign-ins created by `pnpm --filter @kc/api db:seed` (and in demo mode). Shown in dev and demo builds. */
 const DEMO_LOGINS = {
   owner: { username: 'owner', password: 'owner123' },
   teacher: { username: '9822012345', password: '1234' },
@@ -161,10 +161,15 @@ export function LoginPage() {
             Parents: use the Student ID & PIN from the office
           </p>
         </form>
-        {import.meta.env.DEV && (
+        {(import.meta.env.DEV || DEMO_MODE) && (
           <p className="mt-4 rounded-lg border border-dashed border-line-2 p-3 text-xs text-muted">
             Demo sign-in ({as}): <span className="num">{DEMO_LOGINS[as].username}</span> /{' '}
             <span className="num">{DEMO_LOGINS[as].password}</span>
+            {DEMO_MODE && (
+              <span className="mt-1 block">
+                Demo mode: sample data only. Changes are not saved and reset on reload.
+              </span>
+            )}
           </p>
         )}
       </div>

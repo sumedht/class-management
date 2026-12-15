@@ -39,19 +39,12 @@ import type {
 } from '@kc/shared';
 import { indianMobile } from '@kc/shared';
 import { session } from '../auth/session';
+import { demoApi } from './demo';
+import { ApiError } from './errors';
+
+export { ApiError };
 
 export const API_BASE = '/api/v1';
-
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public fieldErrors?: Record<string, string>,
-    public code?: string,
-  ) {
-    super(message);
-  }
-}
 
 /* ---------------------------------------------------------------- transport */
 
@@ -147,7 +140,7 @@ async function me(): Promise<SessionUser | null> {
 
 /* --------------------------------------------------------------- api */
 
-export const api = {
+const realApi = {
   auth: { login, logout, me },
 
   dashboard: () => get<DashboardData>('/dashboard'),
@@ -237,6 +230,10 @@ export const api = {
     overview: () => get<ParentOverview>('/parent/overview'),
   },
 };
+
+/** Demo builds (VITE_DEMO_MODE=true) use sample data and need no server. */
+export const DEMO_MODE = __DEMO_MODE__;
+export const api: typeof realApi = DEMO_MODE ? demoApi : realApi;
 
 /** Client-side check used by the bulk paste preview (the server repeats it on import). */
 export const phoneOk = (v: string) => indianMobile.safeParse(v).success;
