@@ -1,11 +1,20 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
-import { formatINR } from '@kc/shared';
-import { api } from '../../api/client';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { type Installment, formatINR } from '@kc/shared';
+import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
-import { Badge, Button, Card, ErrorState, ListSkeleton, StatCard } from '../../components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorState,
+  Input,
+  ListSkeleton,
+  StatCard,
+  useToast,
+} from '../../components/ui';
 import { RecordPaymentModal } from './RecordPaymentModal';
 
 const fmtDate = (d: string) =>
@@ -18,6 +27,7 @@ export function LedgerPage() {
     queryFn: () => api.fees.ledger(studentId),
   });
   const [paying, setPaying] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   if (ledger.isPending)
     return (
@@ -63,34 +73,50 @@ export function LedgerPage() {
         <StatCard label="Balance" tone="bad" value={formatINR(s.totalFee - s.paid)} />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <div className="border-b border-line p-4">
-            <div className="font-semibold">Installment plan</div>
-            <div className="text-xs text-muted">{installments.length} installments</div>
-          </div>
-          <ul className="divide-y divide-line">
-            {installments.map((i) => {
-              const status =
-                i.paid >= i.amount ? 'paid' : i.dueDate < today ? 'overdue' : 'upcoming';
-              return (
-                <li key={i.no} className="flex items-center gap-3 p-4 text-sm">
-                  <span className="num font-semibold text-muted">#{i.no}</span>
-                  <span className="flex-1">due {fmtDate(i.dueDate)}</span>
-                  <span className="num">{formatINR(i.amount)}</span>
-                  {status === 'paid' ? (
-                    <Badge tone="ok">Paid</Badge>
-                  ) : status === 'overdue' ? (
-                    <Badge tone="bad" dot>
-                      Overdue
-                    </Badge>
-                  ) : (
-                    <Badge tone="warn">Upcoming</Badge>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
+        {editing ? (
+          <PlanEditor
+            studentId={s.id}
+            paid={s.paid}
+            installments={installments}
+            onDone={() => setEditing(false)}
+          />
+        ) : (
+          <Card>
+            <div className="flex items-center justify-between border-b border-line p-4">
+              <div>
+                <div className="font-semibold">Installment plan</div>
+                <div className="text-xs text-muted">{installments.length} installments</div>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+                <Pencil className="size-4" /> Edit plan
+              </Button>
+            </div>
+            <ul className="divide-y divide-line">
+              {installments.map((i) => {
+                const status =
+                  i.paid >= i.amount ? 'paid' : i.dueDate < today ? 'overdue' : 'upcoming';
+                return (
+                  <li key={i.no} className="flex items-center gap-3 p-4 text-sm">
+                    <span className="num font-semibold text-muted">#{i.no}</span>
+                    <span className="flex-1">due {fmtDate(i.dueDate)}</span>
+                    <span className="num">{formatINR(i.amount)}</span>
+                    {status === 'paid' ? (
+                      <Badge tone="ok">Paid</Badge>
+                    ) : status === 'overdue' ? (
+                      <Badge tone="bad" dot>
+                        Overdue
+                      </Badge>
+                    ) : i.paid > 0 ? (
+                      <Badge tone="warn">{formatINR(i.paid)} paid</Badge>
+                    ) : (
+                      <Badge tone="warn">Upcoming</Badge>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+        )}
         <Card>
           <div className="border-b border-line p-4 font-semibold">Receipts</div>
           {receipts.length === 0 ? (
@@ -119,5 +145,170 @@ export function LedgerPage() {
       </div>
       {paying && <RecordPaymentModal studentId={s.id} onClose={() => setPaying(false)} />}
     </Page>
+  );
+}
+
+type Row = { key: number; dueDate: string; amount: string; paidFull: boolean };
+
+/** Design 06b: change due dates and amounts, add or remove installments, then save the plan. */
+function PlanEditor({
+  studentId,
+  paid,
+  installments,
+  onDone,
+}: {
+  studentId: string;
+  paid: number;
+  installments: Installment[];
+  onDone: () => void;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [rows, setRows] = useState<Row[]>(() =>
+    installments.map((i) => ({
+      key: i.no,
+      dueDate: i.dueDate,
+      amount: String(i.amount),
+      paidFull: i.paid >= i.amount,
+    })),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const rowError = (r: Row) =>
+    !r.dueDate
+      ? 'Pick a date'
+      : !/^\d+$/.test(r.amount) || Number(r.amount) <= 0
+        ? 'Enter whole rupees'
+        : null;
+  const problem =
+    rows.length === 0
+      ? 'Keep at least one installment'
+      : rows.some(rowError)
+        ? 'Fix the highlighted rows'
+        : total < paid
+          ? `The plan totals less than the ${formatINR(paid)} already paid`
+          : null;
+
+  const set = (key: number, patch: Partial<Row>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const add = () => {
+    const last = rows.at(-1)?.dueDate ?? new Date().toLocaleDateString('en-CA');
+    const d = new Date(last + 'T00:00:00');
+    d.setMonth(d.getMonth() + 1);
+    setRows((rs) => [
+      ...rs,
+      {
+        key: Math.max(0, ...rs.map((r) => r.key)) + 1,
+        dueDate: d.toLocaleDateString('en-CA'),
+        amount: '',
+        paidFull: false,
+      },
+    ]);
+  };
+
+  const m = useMutation({
+    mutationFn: () =>
+      api.fees.updatePlan(studentId, {
+        installments: rows.map((r) => ({ dueDate: r.dueDate, amount: Number(r.amount) })),
+      }),
+    onSuccess: (ledger) => {
+      // Totals and dues change everywhere (ledger, fees, dashboard), so refresh it all.
+      qc.invalidateQueries();
+      toast('Installment plan saved', { sub: `Total fee ${formatINR(ledger.student.totalFee)}` });
+      onDone();
+    },
+    onError: (e) =>
+      setError(
+        e instanceof ApiError
+          ? (Object.values(e.fieldErrors ?? {})[0] ?? e.message)
+          : 'Could not save. Try again.',
+      ),
+  });
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between border-b border-line p-4">
+        <div>
+          <div className="font-semibold">Edit installment plan</div>
+          <div className="text-xs text-muted">
+            Payments already made are re-applied to the earliest installments
+          </div>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="shrink-0"
+          onClick={add}
+          disabled={rows.length >= 24}
+        >
+          <Plus className="size-4" /> Add installment
+        </Button>
+      </div>
+      <ul className="divide-y divide-line">
+        {rows.map((r, n) => {
+          const err = rowError(r);
+          return (
+            <li key={r.key} className="flex items-center gap-2 p-3 text-sm">
+              <span className="num w-7 font-semibold text-muted">#{n + 1}</span>
+              <div className="w-44 shrink-0">
+                <Input
+                  type="date"
+                  aria-label={`Installment ${n + 1} due date`}
+                  value={r.dueDate}
+                  invalid={!r.dueDate}
+                  onChange={(e) => set(r.key, { dueDate: e.target.value })}
+                />
+              </div>
+              <div className="relative min-w-0 flex-1">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">₹</span>
+                <Input
+                  inputMode="numeric"
+                  aria-label={`Installment ${n + 1} amount`}
+                  value={r.amount}
+                  invalid={!!err && !!r.dueDate}
+                  onChange={(e) => set(r.key, { amount: e.target.value.replace(/[,\s₹]/g, '') })}
+                  className="num pl-7"
+                />
+              </div>
+              <button
+                type="button"
+                aria-label={`Remove installment ${n + 1}`}
+                title={r.paidFull ? 'Already paid' : 'Remove'}
+                disabled={r.paidFull || rows.length === 1}
+                onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+                className="rounded-lg p-2 text-muted hover:bg-bad-50 hover:text-bad disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                <Trash2 className="size-4" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-center gap-3 border-t border-line bg-canvas p-3 text-sm">
+        <span className="flex-1">
+          Total <span className="num font-semibold">{formatINR(total)}</span>
+          <span className="text-muted"> · paid so far {formatINR(paid)}</span>
+          {(error || problem) && (
+            <span role="alert" className="block text-xs text-bad">
+              {error ?? problem}
+            </span>
+          )}
+        </span>
+        <Button variant="secondary" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          loading={m.isPending}
+          disabled={!!problem}
+          onClick={() => {
+            setError(null);
+            m.mutate();
+          }}
+        >
+          Save plan
+        </Button>
+      </div>
+    </Card>
   );
 }

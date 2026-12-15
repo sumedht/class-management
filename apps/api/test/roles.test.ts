@@ -70,9 +70,13 @@ describe('teacher privacy', () => {
     ['POST', '/staff'],
     ['GET', '/finance/month'],
     ['POST', '/expenses'],
-    ['POST', '/reports/export'],
-  ])('teacher gets 403 on %s %s', async (method, url) => {
-    const res = method === 'GET' ? await teacher.get(url) : await teacher.post(url, {});
+    ['POST', '/expenses/00000000-0000-0000-0000-000000000000/pay'],
+    ['PUT', '/students/KC11A-001/installments'],
+    ['PATCH', '/enquiries/00000000-0000-0000-0000-000000000000'],
+    ['GET', '/reports/students?from=2026-04-01&to=2027-03-31&format=Excel'],
+    ['GET', '/reports/fees?from=2026-04-01&to=2027-03-31&format=PDF'],
+  ] as const)('teacher gets 403 on %s %s', async (method, url) => {
+    const res = await teacher.call(method, url, method === 'GET' ? undefined : {});
     expect(res.status).toBe(403);
   });
 });

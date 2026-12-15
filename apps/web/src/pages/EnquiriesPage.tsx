@@ -6,6 +6,7 @@ import { Link } from '@tanstack/react-router';
 import {
   CalendarDays,
   MessageCircle,
+  MoreVertical,
   Phone,
   Plus,
   Search,
@@ -13,8 +14,15 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { ENQUIRY_SOURCES, type Enquiry, type EnquiryInput, enquirySchema } from '@kc/shared';
-import { api } from '../api/client';
+import {
+  ENQUIRY_SOURCES,
+  ENQUIRY_STAGES,
+  type Enquiry,
+  type EnquiryInput,
+  type EnquiryStage,
+  enquirySchema,
+} from '@kc/shared';
+import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
 import {
   Avatar,
@@ -55,6 +63,7 @@ export function EnquiriesPage() {
   const [source, setSource] = useState<string>();
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
+  const [updating, setUpdating] = useState<Enquiry | null>(null);
 
   const all = list.data ?? [];
   const today = todayIso();
@@ -210,6 +219,15 @@ export function EnquiriesPage() {
                         </a>
                       </>
                     )}
+                    <button
+                      type="button"
+                      aria-label={`Update stage for ${e.name}`}
+                      title="Update stage / follow-up"
+                      onClick={() => setUpdating(e)}
+                      className="rounded-lg border border-line p-2 text-ink-2 hover:bg-subtle"
+                    >
+                      <MoreVertical className="size-4" />
+                    </button>
                   </div>
                 </li>
               );
@@ -221,6 +239,7 @@ export function EnquiriesPage() {
         Convert to Student copies name, phone and course into a new admission.
       </p>
       {adding && <AddEnquiryModal onClose={() => setAdding(false)} />}
+      {updating && <UpdateStageModal enquiry={updating} onClose={() => setUpdating(null)} />}
     </Page>
   );
 }
@@ -326,6 +345,105 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </form>
+    </Modal>
+  );
+}
+
+const plusDays = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return d.toLocaleDateString('en-CA');
+};
+
+/** Move an enquiry along the pipeline and set when to call next. */
+function UpdateStageModal({ enquiry, onClose }: { enquiry: Enquiry; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [stage, setStage] = useState<EnquiryStage>(enquiry.stage);
+  const [next, setNext] = useState(
+    enquiry.nextFollowUp < todayIso() ? plusDays(1) : enquiry.nextFollowUp,
+  );
+  const [err, setErr] = useState<string | null>(null);
+  const closed = stage === 'Admitted' || stage === 'Not interested';
+  const m = useMutation({
+    mutationFn: () => api.enquiries.update(enquiry.id, { stage, nextFollowUp: next }),
+    onSuccess: (e) => {
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      toast(`${e.name} · ${e.stage}`);
+      onClose();
+    },
+    onError: (e) =>
+      setErr(
+        e instanceof ApiError
+          ? (Object.values(e.fieldErrors ?? {})[0] ?? e.message)
+          : 'Could not save. Try again.',
+      ),
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Update enquiry"
+      subtitle={`${enquiry.name} · ${enquiry.courseInterest}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            className="flex-1"
+            loading={m.isPending}
+            disabled={!next}
+            onClick={() => m.mutate()}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="mb-1 text-sm font-medium">Stage</div>
+      <div className="mb-4 flex flex-wrap gap-2">
+        {ENQUIRY_STAGES.map((s) => (
+          <Chip key={s} active={stage === s} onClick={() => setStage(s)}>
+            {s}
+          </Chip>
+        ))}
+      </div>
+      {!closed && (
+        <Field label="Next follow-up" htmlFor="next-follow-up">
+          <Input
+            id="next-follow-up"
+            type="date"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <div className="mt-2 flex gap-2">
+            {(
+              [
+                [0, 'Today'],
+                [1, 'Tomorrow'],
+                [3, 'In 3 days'],
+                [7, 'Next week'],
+              ] as const
+            ).map(([n, l]) => (
+              <Chip key={n} active={next === plusDays(n)} onClick={() => setNext(plusDays(n))}>
+                {l}
+              </Chip>
+            ))}
+          </div>
+        </Field>
+      )}
+      {stage === 'Admitted' && enquiry.stage !== 'Admitted' && (
+        <p className="text-sm text-muted">
+          Tip: use Convert to student on a demo-class enquiry to open the admission form with these
+          details filled in.
+        </p>
+      )}
+      {err && (
+        <div role="alert" className="mt-3 rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad">
+          {err}
+        </div>
+      )}
     </Modal>
   );
 }

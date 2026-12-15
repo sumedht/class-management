@@ -393,6 +393,8 @@ export const expenses = pgTable(
     category: text('category').notNull(),
     mode: payMode('mode').notNull(),
     amountPaise: paise('amount_paise').notNull(),
+    /** false = owed but not paid yet (pending salary). spent_on is then the day it was entered. */
+    paid: boolean('paid').notNull().default(true),
     createdBy: uuid('created_by').references(() => staffUsers.id),
     ...timestamps,
     deletedAt: ts('deleted_at'),

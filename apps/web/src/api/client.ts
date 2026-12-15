@@ -16,17 +16,22 @@ import type {
   DueItem,
   Enquiry,
   EnquiryInput,
+  EnquiryUpdateInput,
   Expense,
   ExpenseInput,
+  ExpensePayInput,
   FeeSummary,
   FinanceMonth,
+  InstallmentPlanInput,
   Ledger,
   LoginInput,
   MonthlyAttendanceRow,
   ParentOverview,
   PaymentInput,
   Receipt,
-  ReportExport,
+  ReportKey,
+  ReportQuery,
+  ReportTable,
   SessionUser,
   StaffInput,
   StaffMember,
@@ -51,7 +56,7 @@ export const API_BASE = '/api/v1';
 type Query = Record<string, string | undefined>;
 
 async function http<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   opts: { body?: unknown; query?: Query; headers?: Record<string, string> } = {},
 ): Promise<T> {
@@ -105,6 +110,7 @@ const get = <T>(path: string, query?: Query) => http<T>('GET', path, { query });
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
   http<T>('POST', path, { body: body ?? {}, headers });
 const put = <T>(path: string, body: unknown) => http<T>('PUT', path, { body });
+const patch = <T>(path: string, body: unknown) => http<T>('PATCH', path, { body });
 const enc = encodeURIComponent;
 
 /* --------------------------------------------------------------- auth */
@@ -179,6 +185,9 @@ const realApi = {
     dues: (tab: 'overdue' | 'soon' | 'paid', filter: { batchId?: string; q?: string } = {}) =>
       get<DueItem[]>('/fees/dues', { tab, ...filter }),
     ledger: (studentId: string) => get<Ledger>(`/students/${enc(studentId)}/ledger`),
+    /** Replaces the whole installment plan; payments are re-applied oldest first. */
+    updatePlan: (studentId: string, input: InstallmentPlanInput) =>
+      put<Ledger>(`/students/${enc(studentId)}/installments`, input),
     /** `requestKey` stays the same for retries of one payment so a double tap saves it once. */
     recordPayment: (studentId: string, input: PaymentInput, requestKey?: string) =>
       post<Receipt>(
@@ -206,6 +215,8 @@ const realApi = {
     list: () => get<Enquiry[]>('/enquiries'),
     create: (input: EnquiryInput) => post<Enquiry>('/enquiries', input),
     get: (id: string) => get<Enquiry>(`/enquiries/${enc(id)}`),
+    update: (id: string, input: EnquiryUpdateInput) =>
+      patch<Enquiry>(`/enquiries/${enc(id)}`, input),
   },
 
   staff: {
@@ -219,11 +230,14 @@ const realApi = {
   finance: {
     month: () => get<FinanceMonth>('/finance/month'),
     addExpense: (input: ExpenseInput) => post<Expense>('/expenses', input),
+    payExpense: (id: string, input: ExpensePayInput) =>
+      post<Expense>(`/expenses/${enc(id)}/pay`, input),
   },
 
   reports: {
-    export: (report: string, format: 'Excel' | 'PDF') =>
-      post<ReportExport>('/reports/export', { report, format }),
+    /** The report as a table; the screen turns it into the Excel or PDF file (see lib/files). */
+    get: (key: ReportKey, query: ReportQuery) =>
+      get<ReportTable>(`/reports/${enc(key)}`, query as Record<string, string | undefined>),
   },
 
   parent: {

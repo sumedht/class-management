@@ -1,13 +1,15 @@
 import {
+  installmentPlanSchema,
   paymentSchema,
   type DueItem,
   type FeeSummary,
   type Ledger,
   type Installment,
+  type InstallmentPlanInput,
   type PaymentInput,
   type Receipt,
 } from '@kc/shared';
-import { and, desc, eq, gte, ilike, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { requireOwner, type Actor } from '../lib/auth';
@@ -169,15 +171,13 @@ export async function recordPayment(
         idempotencyKey: idempotencyKey ?? null,
       })
       .returning({ id: payments.id, receiptNo: payments.receiptNo });
-    await tx
-      .insert(paymentAllocations)
-      .values(
-        allocations.map((x) => ({
-          paymentId: p!.id,
-          installmentId: x.installmentId,
-          amountPaise: x.amountPaise,
-        })),
-      );
+    await tx.insert(paymentAllocations).values(
+      allocations.map((x) => ({
+        paymentId: p!.id,
+        installmentId: x.installmentId,
+        amountPaise: x.amountPaise,
+      })),
+    );
     for (const x of allocations)
       await tx
         .update(feeInstallments)
@@ -342,6 +342,116 @@ export async function ledger(db: DbOrTx, actor: Actor | null, idOrRoll: string):
     installments: await installmentList(db, student.id),
     receipts: await receipts(db, [eq(payments.studentId, student.id)]),
   };
+}
+
+/**
+ * Replaces a student's installment plan (due dates and amounts). Every non-void payment is then
+ * re-applied to the new plan oldest first, the same way new payments are applied, so "paid"
+ * always matches the receipts. Receipts themselves are never changed.
+ */
+export async function updatePlan(
+  db: DbOrTx,
+  actor: Actor | null,
+  idOrRoll: string,
+  input: InstallmentPlanInput,
+): Promise<Ledger> {
+  const a = requireOwner(actor);
+  const data = parse(installmentPlanSchema, input);
+  const plan = data.installments
+    .map((i) => ({ dueDate: i.dueDate, amountPaise: toPaise(i.amount) }))
+    .sort((x, y) => x.dueDate.localeCompare(y.dueDate));
+  const student = await db.query.students.findFirst({
+    where: and(studentKey(idOrRoll), isNull(students.deletedAt)),
+  });
+  if (!student) throw notFound('Student');
+
+  await db.transaction(async (tx) => {
+    const old = await tx
+      .select()
+      .from(feeInstallments)
+      .where(and(eq(feeInstallments.studentId, student.id), isNull(feeInstallments.deletedAt)))
+      .orderBy(feeInstallments.seq)
+      .for('update');
+    const pays = await tx
+      .select({ id: payments.id, amountPaise: payments.amountPaise })
+      .from(payments)
+      .where(and(eq(payments.studentId, student.id), isNull(payments.voidedAt)))
+      .orderBy(asc(payments.paidOn), asc(payments.createdAt));
+    const paidTotal = pays.reduce((s, p) => s + p.amountPaise, 0);
+    const newTotal = plan.reduce((s, p) => s + p.amountPaise, 0);
+    if (newTotal < paidTotal)
+      throw invalid({
+        installments: `The plan totals less than the ₹${toRupees(paidTotal).toLocaleString('en-IN')} already paid`,
+      });
+
+    // Re-apply payments to the new plan, earliest installment first.
+    const rows = plan.map((p, i) => ({ ...p, seq: i + 1, paidPaise: 0 }));
+    const allocs: { paymentId: string; seq: number; amountPaise: number }[] = [];
+    for (const p of pays) {
+      let left = p.amountPaise;
+      for (const r of rows) {
+        if (!left) break;
+        const take = Math.min(left, r.amountPaise - r.paidPaise);
+        if (take <= 0) continue;
+        r.paidPaise += take;
+        left -= take;
+        allocs.push({ paymentId: p.id, seq: r.seq, amountPaise: take });
+      }
+    }
+
+    // Rewrite: clear links, reuse existing rows in order, add or remove the difference.
+    if (old.length)
+      await tx.delete(paymentAllocations).where(
+        inArray(
+          paymentAllocations.installmentId,
+          old.map((o) => o.id),
+        ),
+      );
+    const surplus = old.slice(rows.length);
+    if (surplus.length)
+      await tx.delete(feeInstallments).where(
+        inArray(
+          feeInstallments.id,
+          surplus.map((o) => o.id),
+        ),
+      );
+    const idBySeq = new Map<number, string>();
+    for (const r of rows) {
+      const existing = old[r.seq - 1];
+      if (existing) {
+        await tx
+          .update(feeInstallments)
+          .set({ dueDate: r.dueDate, amountPaise: r.amountPaise, paidPaise: r.paidPaise })
+          .where(eq(feeInstallments.id, existing.id));
+        idBySeq.set(r.seq, existing.id);
+      } else {
+        const [n] = await tx
+          .insert(feeInstallments)
+          .values({ studentId: student.id, ...r })
+          .returning({ id: feeInstallments.id });
+        idBySeq.set(r.seq, n!.id);
+      }
+    }
+    if (allocs.length)
+      await tx.insert(paymentAllocations).values(
+        allocs.map((x) => ({
+          paymentId: x.paymentId,
+          installmentId: idBySeq.get(x.seq)!,
+          amountPaise: x.amountPaise,
+        })),
+      );
+    await audit(
+      tx,
+      a,
+      'fee_plan.update',
+      { type: 'student', id: student.id },
+      {
+        before: old.map((o) => ({ dueDate: o.dueDate, amount: toRupees(o.amountPaise) })),
+        after: data.installments,
+      },
+    );
+  });
+  return ledger(db, a, student.id);
 }
 
 export async function installmentList(db: DbOrTx, studentId: string): Promise<Installment[]> {

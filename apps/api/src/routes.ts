@@ -11,6 +11,7 @@ import * as auth from './services/auth';
 import * as fees from './services/fees';
 import * as office from './services/office';
 import * as overview from './services/overview';
+import * as reports from './services/reports';
 import * as students from './services/students';
 import * as tests from './services/tests';
 
@@ -83,6 +84,9 @@ export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecur
     return fees.listDues(db, req.actor, q.tab ?? 'overdue', { batchId: q.batchId, q: q.q });
   });
   app.get('/students/:id/ledger', (req) => fees.ledger(db, req.actor, (req.params as P).id!));
+  app.put('/students/:id/installments', (req) =>
+    fees.updatePlan(db, req.actor, (req.params as P).id!, req.body as never),
+  );
   app.post('/students/:id/payments', (req) => {
     const key = req.headers['idempotency-key'];
     return fees.recordPayment(
@@ -116,6 +120,9 @@ export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecur
   app.get('/enquiries', (req) => office.listEnquiries(db, req.actor));
   app.get('/enquiries/:id', (req) => office.getEnquiry(db, req.actor, (req.params as P).id!));
   app.post('/enquiries', (req) => office.createEnquiry(db, req.actor, req.body as never));
+  app.patch('/enquiries/:id', (req) =>
+    office.updateEnquiry(db, req.actor, (req.params as P).id!, req.body as never),
+  );
 
   app.get('/staff', (req) => office.listStaff(db, req.actor));
   app.post('/staff', (req) => office.createStaff(db, req.actor, req.body as never));
@@ -133,10 +140,12 @@ export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecur
 
   app.get('/finance/month', (req) => office.financeMonth(db, req.actor));
   app.post('/expenses', (req) => office.addExpense(db, req.actor, req.body as never));
-  app.post('/reports/export', (req) => {
-    const b = (req.body ?? {}) as { report?: unknown; format?: unknown };
-    return office.exportReport(db, req.actor, b.report, b.format);
-  });
+  app.post('/expenses/:id/pay', (req) =>
+    office.payExpense(db, req.actor, (req.params as P).id!, req.body as never),
+  );
+  app.get('/reports/:key', (req) =>
+    reports.buildReport(db, req.actor, (req.params as P).key!, req.query as never),
+  );
 
   /* ----------------------------------------------------------- overview */
   app.get('/dashboard', (req) => overview.dashboard(db, req.actor));

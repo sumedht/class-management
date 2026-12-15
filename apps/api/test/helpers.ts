@@ -28,7 +28,7 @@ export function useApp() {
   return ctx;
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** A signed-in client: keeps the session cookie like a browser does. */
 export async function signIn(
@@ -68,5 +68,7 @@ export function client(app: FastifyInstance, cookie?: string) {
     post: (url: string, body: unknown = {}, headers?: Record<string, string>) =>
       call('POST', url, body, headers),
     put: (url: string, body: unknown) => call('PUT', url, body),
+    patch: (url: string, body: unknown) => call('PATCH', url, body),
+    call,
   };
 }
