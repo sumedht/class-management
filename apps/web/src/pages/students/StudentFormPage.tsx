@@ -3,7 +3,15 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { type StudentInput, studentSchema, nextRollNo } from '@kc/shared';
+import {
+  NAME_MAX,
+  splitName,
+  TEXT_MAX,
+  FEE_DIGITS,
+  type StudentInput,
+  studentSchema,
+  nextRollNo,
+} from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import {
@@ -18,6 +26,9 @@ import {
 
 export function StudentFormPage() {
   const prefill = useSearch({ from: '/app/students/new' });
+  // An enquiry carries full names; the form shows them split and they can be corrected.
+  const own = splitName(prefill.name ?? '');
+  const parent = splitName(prefill.parent ?? '');
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -34,10 +45,12 @@ export function StudentFormPage() {
   } = useForm<StudentInput>({
     resolver: zodResolver(studentSchema),
     defaultValues: {
-      name: prefill.name ?? '',
+      firstName: own.first,
+      surname: own.surname,
       batchId: '',
       rollNo: '',
-      guardianName: prefill.parent ?? '',
+      guardianFirstName: parent.first,
+      guardianSurname: parent.surname,
       parentPhone: prefill.phone ?? '',
       totalFee: '',
       whatsappConsent: false,
@@ -82,8 +95,21 @@ export function StudentFormPage() {
           })}
           className="grid gap-4 sm:grid-cols-2"
         >
-          <Field label="Student name *" htmlFor="name" error={errors.name?.message}>
-            <Input id="name" invalid={!!errors.name} {...register('name')} />
+          <Field label="Student name *" htmlFor="firstName" error={errors.firstName?.message}>
+            <Input
+              id="firstName"
+              limit={NAME_MAX}
+              invalid={!!errors.firstName}
+              {...register('firstName')}
+            />
+          </Field>
+          <Field label="Student surname *" htmlFor="surname" error={errors.surname?.message}>
+            <Input
+              id="surname"
+              limit={NAME_MAX}
+              invalid={!!errors.surname}
+              {...register('surname')}
+            />
           </Field>
           <Field label="Batch *" htmlFor="batchId" error={errors.batchId?.message}>
             <Select
@@ -117,9 +143,34 @@ export function StudentFormPage() {
           >
             <Input
               id="rollNo"
+              limit={TEXT_MAX.rollNo}
               className="num uppercase"
               invalid={!!errors.rollNo}
               {...register('rollNo')}
+            />
+          </Field>
+          <Field
+            label="Parent name *"
+            htmlFor="guardianFirstName"
+            error={errors.guardianFirstName?.message}
+          >
+            <Input
+              id="guardianFirstName"
+              limit={NAME_MAX}
+              invalid={!!errors.guardianFirstName}
+              {...register('guardianFirstName')}
+            />
+          </Field>
+          <Field
+            label="Parent surname *"
+            htmlFor="guardianSurname"
+            error={errors.guardianSurname?.message}
+          >
+            <Input
+              id="guardianSurname"
+              limit={NAME_MAX}
+              invalid={!!errors.guardianSurname}
+              {...register('guardianSurname')}
             />
           </Field>
           <Field
@@ -131,17 +182,10 @@ export function StudentFormPage() {
             <Input
               id="totalFee"
               placeholder="90,000"
-              inputMode="numeric"
+              money={FEE_DIGITS}
               className="num"
               invalid={!!errors.totalFee}
               {...register('totalFee')}
-            />
-          </Field>
-          <Field label="Parent name *" htmlFor="guardianName" error={errors.guardianName?.message}>
-            <Input
-              id="guardianName"
-              invalid={!!errors.guardianName}
-              {...register('guardianName')}
             />
           </Field>
           <Field
@@ -152,8 +196,7 @@ export function StudentFormPage() {
           >
             <Input
               id="parentPhone"
-              type="tel"
-              inputMode="tel"
+              digits={10}
               className="num"
               invalid={!!errors.parentPhone}
               {...register('parentPhone')}

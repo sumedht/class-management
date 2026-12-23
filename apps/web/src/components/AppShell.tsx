@@ -263,6 +263,7 @@ function TopBar({ isOwner, initials }: { isOwner: boolean; initials: string }) {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          maxLength={50}
           placeholder={isOwner ? 'Search name, roll no or phone' : 'Search name or roll no'}
           className="h-9 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm outline-none focus:border-brand"
         />

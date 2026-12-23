@@ -4,7 +4,13 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Layers, Pencil, Plus } from 'lucide-react';
-import { type BatchDetail, type BatchInput, batchSchema } from '@kc/shared';
+import {
+  TEXT_MAX,
+  batchUpdateSchema,
+  type BatchDetail,
+  type BatchInput,
+  batchSchema,
+} from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import {
@@ -133,7 +139,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
     setError,
     formState: { errors },
   } = useForm<BatchInput>({
-    resolver: zodResolver(batchSchema),
+    resolver: zodResolver(batch ? batchUpdateSchema(batch) : batchSchema),
     defaultValues: batch ?? { name: '', course: '', academicYear: currentYear(), rollPrefix: '' },
   });
   const m = useMutation({
@@ -170,6 +176,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
         <Field label="Batch name *" htmlFor="name" error={errors.name?.message}>
           <Input
             id="name"
+            limit={TEXT_MAX.batch}
             placeholder="11th Batch A"
             invalid={!!errors.name}
             {...register('name')}
@@ -178,6 +185,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
         <Field label="Course *" htmlFor="course" error={errors.course?.message}>
           <Input
             id="course"
+            limit={TEXT_MAX.course}
             placeholder="JEE Foundation"
             invalid={!!errors.course}
             {...register('course')}
@@ -186,6 +194,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
         <Field label="Academic year *" htmlFor="academicYear" error={errors.academicYear?.message}>
           <Input
             id="academicYear"
+            limit={7}
             className="num"
             invalid={!!errors.academicYear}
             {...register('academicYear')}
@@ -201,6 +210,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
         >
           <Input
             id="rollPrefix"
+            limit={12}
             placeholder="KC11A"
             className="num uppercase"
             invalid={!!errors.rollPrefix}

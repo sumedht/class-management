@@ -1,4 +1,5 @@
 /** Batches screen, correcting students, and marks that are cleared or absent. */
+import { splitName } from '@kc/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { today } from '../src/lib/dates';
 import { checkFees } from '../src/services/fees';
@@ -95,10 +96,12 @@ describe('batches', () => {
 
 describe('correcting a student', () => {
   const edit = (s: Record<string, unknown>, over: object = {}) => ({
-    name: s.name,
+    firstName: splitName(s.name as string, s.surname as string).first,
+    surname: s.surname,
     batchId: s.batchId,
     rollNo: s.rollNo,
-    guardianName: s.guardianName,
+    guardianFirstName: splitName(s.guardianName as string, s.guardianSurname as string).first,
+    guardianSurname: s.guardianSurname,
     parentPhone: s.parentPhone,
     ...over,
   });
@@ -109,11 +112,17 @@ describe('correcting a student', () => {
     await owner.post(`/students/${s.id}/payments`, payment(5000));
     const r = await owner.patch(
       `/students/${s.id}`,
-      edit(s, { name: 'Fixed Name', rollNo: s.rollNo + 'x', guardianName: 'Fixed Parent' }),
+      edit(s, {
+        firstName: ' Fixed  Middle ',
+        surname: 'Name',
+        rollNo: s.rollNo + 'x',
+        guardianFirstName: 'Fixed',
+      }),
     );
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
-      name: 'Fixed Name',
+      name: 'Fixed Middle Name',
+      surname: 'Name',
       rollNo: s.rollNo + 'X',
       guardianName: 'Fixed Parent',
       totalFee: 30000,
@@ -124,19 +133,19 @@ describe('correcting a student', () => {
   it('changes one child’s parent number without touching the other child', async () => {
     const b = await newBatch(owner);
     const phone = '9333300001';
-    const one = await newStudent(owner, b.id, { parentPhone: phone, guardianName: 'Shared' });
-    const two = await newStudent(owner, b.id, { parentPhone: phone, guardianName: 'Shared' });
+    const one = await newStudent(owner, b.id, { parentPhone: phone, guardianFirstName: 'Shared' });
+    const two = await newStudent(owner, b.id, { parentPhone: phone, guardianFirstName: 'Shared' });
     await owner.patch(
       `/students/${one.id}`,
-      edit(one, { parentPhone: '9333300002', guardianName: 'Uncle' }),
+      edit(one, { parentPhone: '9333300002', guardianFirstName: 'Uncle' }),
     );
     expect((await owner.get(`/students/${one.id}`)).body).toMatchObject({
       parentPhone: '9333300002',
-      guardianName: 'Uncle',
+      guardianName: 'Uncle Parent',
     });
     expect((await owner.get(`/students/${two.id}`)).body).toMatchObject({
       parentPhone: phone,
-      guardianName: 'Shared',
+      guardianName: 'Shared Parent',
     });
   });
 

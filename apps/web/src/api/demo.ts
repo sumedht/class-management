@@ -40,12 +40,16 @@ import {
   type StudentUpdateInput,
   type TestInput,
   batchSchema,
+  batchUpdateSchema,
+  fullName,
   enquirySchema,
   enquiryUpdateSchema,
   expensePaySchema,
   expenseSchema,
   installmentPlanSchema,
   paymentSchema,
+  planLimitError,
+  type StudentUpdate,
   reportQuerySchema,
   staffSchema,
   studentSchema,
@@ -155,13 +159,24 @@ function countStudents() {
 }
 countStudents();
 
+/** The form sends name and surname apart; records keep the full name, as the server does. */
+const namesOf = <T extends StudentUpdate>({ firstName, guardianFirstName, ...rest }: T) => ({
+  ...rest,
+  name: fullName(firstName, rest.surname),
+  guardianName: fullName(guardianFirstName, rest.guardianSurname),
+});
+
 const batchDetail = (b: BatchDetail): BatchDetail => ({
   ...b,
   canDelete:
     !db.students.some((s) => s.batchId === b.id) && !db.tests.some((t) => t.batchId === b.id),
 });
-function validBatch(input: BatchInput, exceptId?: string) {
-  const data = validate<ReturnType<typeof batchSchema.parse>>(batchSchema, input);
+function validBatch(input: BatchInput, old?: Batch) {
+  const exceptId = old?.id;
+  const data = validate<ReturnType<typeof batchSchema.parse>>(
+    old ? batchUpdateSchema(old) : batchSchema,
+    input,
+  );
   const clash = db.batches.find((b) => b.id !== exceptId && b.rollPrefix === data.rollPrefix);
   if (clash)
     throw new ApiError(422, 'Please fix the highlighted fields.', {
@@ -300,7 +315,7 @@ export const demoApi = {
       mock((): BatchDetail => {
         requireOwner();
         const b = db.batches.find((x) => x.id === id) ?? notFound('Batch');
-        Object.assign(b, validBatch(input, id));
+        Object.assign(b, validBatch(input, b));
         db.students.filter((s) => s.batchId === id).forEach((s) => (s.batchName = b.name));
         return batchDetail(b);
       }),
@@ -363,7 +378,7 @@ export const demoApi = {
           });
         const batch = db.batches.find((b) => b.id === data.batchId) ?? notFound('Batch');
         const s: StudentForOwner = {
-          ...data,
+          ...namesOf(data),
           id: data.rollNo,
           batchName: batch.name,
           attendancePct: 100,
@@ -381,10 +396,7 @@ export const demoApi = {
       mock(() => {
         requireOwner();
         const s = db.students.find((x) => x.id === id) ?? notFound('Student');
-        const data = validate<ReturnType<typeof studentUpdateSchema.parse>>(
-          studentUpdateSchema,
-          input,
-        );
+        const data = validate<StudentUpdate>(studentUpdateSchema(s), input);
         if (
           db.students.some((x) => x !== s && x.rollNo.toLowerCase() === data.rollNo.toLowerCase())
         )
@@ -392,7 +404,7 @@ export const demoApi = {
             rollNo: 'This roll number is already used',
           });
         const batch = db.batches.find((b) => b.id === data.batchId) ?? notFound('Batch');
-        Object.assign(s, data, { batchName: batch.name });
+        Object.assign(s, namesOf(data), { batchName: batch.name });
         countStudents();
         return s;
       }),
@@ -428,7 +440,7 @@ export const demoApi = {
       const data = studentSchema.parse(input);
       const batch = db.batches.find((b) => b.id === data.batchId)!;
       const s: StudentForOwner = {
-        ...data,
+        ...namesOf(data),
         id: data.rollNo,
         batchName: batch.name,
         attendancePct: 100,
@@ -599,6 +611,12 @@ export const demoApi = {
           installmentPlanSchema,
           input,
         );
+        const tooBig = planLimitError(
+          data.installments.map((i) => i.amount),
+          installmentsFor(s).map((i) => i.amount),
+        );
+        if (tooBig)
+          throw new ApiError(422, 'Please fix the highlighted fields.', { installments: tooBig });
         const total = data.installments.reduce((a, i) => a + i.amount, 0);
         if (total < s.paid)
           throw new ApiError(422, 'Please fix the highlighted fields.', {
@@ -751,7 +769,14 @@ export const demoApi = {
           throw new ApiError(422, 'Please fix the highlighted fields.', {
             phone: 'An open enquiry with this number already exists',
           });
-        const e = { ...data, id: 'e' + (db.enquiries.length + 1), stage: 'New' as const };
+        const { firstName, surname, parentFirstName, parentSurname, ...rest } = data;
+        const e = {
+          ...rest,
+          name: fullName(firstName, surname),
+          parentName: fullName(parentFirstName, parentSurname),
+          id: 'e' + (db.enquiries.length + 1),
+          stage: 'New' as const,
+        };
         db.enquiries.unshift(e);
         return e;
       }),
@@ -780,8 +805,10 @@ export const demoApi = {
           throw new ApiError(422, 'Please fix the highlighted fields.', {
             mobile: 'A staff member with this mobile already exists',
           });
+        const { firstName, surname, ...rest } = data;
         const s = {
-          ...data,
+          ...rest,
+          name: fullName(firstName, surname),
           id: 'u' + Date.now(),
           lastSignIn: 'Never',
           status: 'Invite pending' as const,

@@ -1,5 +1,5 @@
 /** The owner's Batches screen: add, edit, close and reopen. */
-import { batchSchema, type BatchDetail, type BatchInput } from '@kc/shared';
+import { batchSchema, batchUpdateSchema, type BatchDetail, type BatchInput } from '@kc/shared';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
@@ -66,8 +66,8 @@ export async function create(db: DbOrTx, actor: Actor | null, input: BatchInput)
 
 export async function update(db: DbOrTx, actor: Actor | null, id: string, input: BatchInput) {
   const a = requireOwner(actor);
-  const data = parse(batchSchema, input);
   const before = await one(db, a, id);
+  const data = parse(batchUpdateSchema(before), input);
   await assertUnique(db, data, id);
   await db.update(batches).set(data).where(eq(batches.id, id));
   await audit(db, a, 'batch.update', { type: 'batch', id }, { before, after: data });

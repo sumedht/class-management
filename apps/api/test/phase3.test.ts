@@ -17,10 +17,12 @@ describe('installment plan', () => {
   beforeAll(async () => {
     const batch = (await owner.get('/batches')).body[0];
     const s = await owner.post('/students', {
-      name: 'Plan Student',
+      firstName: 'Plan',
+      surname: 'Student',
       batchId: batch.id,
       rollNo: 'KC-P-001',
-      guardianName: 'Parent',
+      guardianFirstName: 'Some',
+      guardianSurname: 'Parent',
       parentPhone: '9000022222',
       totalFee: 30000,
       whatsappConsent: false,

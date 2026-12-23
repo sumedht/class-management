@@ -3,7 +3,14 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, KeyRound, Plus, RotateCcw, X } from 'lucide-react';
-import { STAFF_ROLES, type StaffInput, type StaffMember, staffSchema } from '@kc/shared';
+import {
+  NAME_MAX,
+  TEXT_MAX,
+  STAFF_ROLES,
+  type StaffInput,
+  type StaffMember,
+  staffSchema,
+} from '@kc/shared';
 import { api } from '../api/client';
 import { Page } from '../components/AppShell';
 import {
@@ -252,7 +259,14 @@ function AddStaffModal({
     formState: { errors },
   } = useForm<StaffInput>({
     resolver: zodResolver(staffSchema),
-    defaultValues: { name: '', mobile: '', role: 'Teacher', subject: '', batchIds: [] },
+    defaultValues: {
+      firstName: '',
+      surname: '',
+      mobile: '',
+      role: 'Teacher',
+      subject: '',
+      batchIds: [],
+    },
   });
   const m = useMutation({
     mutationFn: api.staff.create,
@@ -285,14 +299,26 @@ function AddStaffModal({
       }
     >
       <form noValidate className="grid grid-cols-2 gap-3" onSubmit={(e) => e.preventDefault()}>
-        <Field label="Name *" htmlFor="name" error={errors.name?.message}>
-          <Input id="name" invalid={!!errors.name} {...register('name')} />
+        <Field label="Name *" htmlFor="firstName" error={errors.firstName?.message}>
+          <Input
+            id="firstName"
+            limit={NAME_MAX}
+            invalid={!!errors.firstName}
+            {...register('firstName')}
+          />
+        </Field>
+        <Field label="Surname *" htmlFor="surname" error={errors.surname?.message}>
+          <Input
+            id="surname"
+            limit={NAME_MAX}
+            invalid={!!errors.surname}
+            {...register('surname')}
+          />
         </Field>
         <Field label="Mobile *" htmlFor="mobile" error={errors.mobile?.message}>
           <Input
             id="mobile"
-            type="tel"
-            inputMode="tel"
+            digits={10}
             className="num"
             invalid={!!errors.mobile}
             {...register('mobile')}
@@ -306,7 +332,12 @@ function AddStaffModal({
           </Select>
         </Field>
         <Field label="Subject" htmlFor="subject" error={errors.subject?.message}>
-          <Input id="subject" placeholder="Physics" {...register('subject')} />
+          <Input
+            id="subject"
+            limit={TEXT_MAX.subject}
+            placeholder="Physics"
+            {...register('subject')}
+          />
         </Field>
         <div className="col-span-2">
           <Field label="Batches *" error={errors.batchIds?.message}>

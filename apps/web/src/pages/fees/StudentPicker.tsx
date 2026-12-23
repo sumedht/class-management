@@ -25,6 +25,7 @@ export function StudentPicker({
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          maxLength={50}
           placeholder="Search name, roll no or phone"
           className="pl-9"
         />

@@ -1,6 +1,7 @@
 /** Owner-only office screens: enquiries, staff, expenses, reports. */
 import {
   enquirySchema,
+  fullName,
   enquiryUpdateSchema,
   expensePaySchema,
   expenseSchema,
@@ -63,6 +64,7 @@ export async function getEnquiry(db: DbOrTx, actor: Actor | null, id: string) {
 export async function createEnquiry(db: DbOrTx, actor: Actor | null, input: EnquiryInput) {
   const a = requireOwner(actor);
   const data = parse(enquirySchema, input);
+  if (data.nextFollowUp < today()) throw invalid({ nextFollowUp: 'Pick today or a later day' });
   const open = await db.query.enquiries.findFirst({
     where: and(
       eq(enquiries.phone, data.phone),
@@ -74,8 +76,8 @@ export async function createEnquiry(db: DbOrTx, actor: Actor | null, input: Enqu
   const [e] = await db
     .insert(enquiries)
     .values({
-      studentName: data.name,
-      parentName: data.parentName,
+      studentName: fullName(data.firstName, data.surname),
+      parentName: fullName(data.parentFirstName, data.parentSurname),
       phone: data.phone,
       courseInterest: data.courseInterest,
       source: data.source,
@@ -95,6 +97,9 @@ export async function updateEnquiry(
   const a = requireOwner(actor);
   const data = parse(enquiryUpdateSchema, input);
   const before = await getEnquiry(db, a, id);
+  const closed = data.stage === 'Admitted' || data.stage === 'Not interested';
+  if (!closed && data.nextFollowUp !== before.nextFollowUp && data.nextFollowUp < today())
+    throw invalid({ nextFollowUp: 'Pick today or a later day' });
   const [e] = await db
     .update(enquiries)
     .set({ stage: data.stage, nextFollowUp: data.nextFollowUp })
@@ -171,7 +176,7 @@ export async function createStaff(db: DbOrTx, actor: Actor | null, input: StaffI
       .insert(staffUsers)
       .values({
         username: data.mobile,
-        fullName: data.name,
+        fullName: fullName(data.firstName, data.surname),
         phone: data.mobile,
         role: 'teacher',
         title: data.role,

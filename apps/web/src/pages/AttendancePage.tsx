@@ -7,6 +7,7 @@ import { ApiError, api } from '../api/client';
 import { useSession } from '../auth/useSession';
 import { exportReport } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
+import { DateInput } from '../components/DateInput';
 import {
   Avatar,
   Badge,
@@ -162,14 +163,13 @@ function MarkToday(props: BatchProps & { batchName: string }) {
         </div>
         <div className="md:w-48">
           <Field label="Date" htmlFor="date" error={dateError ?? undefined}>
-            <Input
+            <DateInput
               id="date"
-              type="date"
               value={date}
               max={todayIso()}
               min={minDate}
               invalid={!!dateError}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={setDate}
             />
           </Field>
         </div>

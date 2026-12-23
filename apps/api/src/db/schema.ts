@@ -165,6 +165,8 @@ export const students = pgTable(
     id: id(),
     rollNo: text('roll_no').notNull(),
     fullName: text('full_name').notNull(),
+    /** Part of full_name, kept so the two can be edited apart. Empty for names saved before it. */
+    surname: text('surname').notNull().default(''),
     batchId: uuid('batch_id')
       .notNull()
       .references(() => batches.id),
@@ -186,6 +188,8 @@ export const students = pgTable(
 export const guardians = pgTable('guardians', {
   id: id(),
   fullName: text('full_name').notNull(),
+  /** Part of full_name, kept so the two can be edited apart. Empty for names saved before it. */
+  surname: text('surname').notNull().default(''),
   /** 10-digit Indian mobile, no +91. */
   phone: text('phone').notNull().unique(),
   preferredLang: text('preferred_lang', { enum: ['en', 'mr'] })

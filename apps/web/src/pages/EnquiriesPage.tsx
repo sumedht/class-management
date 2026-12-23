@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -15,6 +15,8 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  NAME_MAX,
+  TEXT_MAX,
   ENQUIRY_SOURCES,
   ENQUIRY_STAGES,
   type Enquiry,
@@ -24,6 +26,7 @@ import {
 } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
+import { DateInput } from '../components/DateInput';
 import {
   Avatar,
   Badge,
@@ -138,6 +141,7 @@ export function EnquiriesPage() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            maxLength={50}
             placeholder="Search name or phone"
             className="pl-9"
           />
@@ -251,13 +255,16 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
   const {
     register,
     handleSubmit,
+    control,
     setError,
     formState: { errors },
   } = useForm<EnquiryInput>({
     resolver: zodResolver(enquirySchema),
     defaultValues: {
-      name: '',
-      parentName: '',
+      firstName: '',
+      surname: '',
+      parentFirstName: '',
+      parentSurname: '',
       phone: '',
       courseInterest: '',
       source: 'Walk-in',
@@ -295,17 +302,50 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
       }
     >
       <form noValidate className="grid grid-cols-2 gap-3" onSubmit={(e) => e.preventDefault()}>
-        <Field label="Student name *" htmlFor="name" error={errors.name?.message}>
-          <Input id="name" invalid={!!errors.name} {...register('name')} />
+        <Field label="Student name *" htmlFor="firstName" error={errors.firstName?.message}>
+          <Input
+            id="firstName"
+            limit={NAME_MAX}
+            invalid={!!errors.firstName}
+            {...register('firstName')}
+          />
         </Field>
-        <Field label="Parent name *" htmlFor="parentName" error={errors.parentName?.message}>
-          <Input id="parentName" invalid={!!errors.parentName} {...register('parentName')} />
+        <Field label="Student surname *" htmlFor="surname" error={errors.surname?.message}>
+          <Input
+            id="surname"
+            limit={NAME_MAX}
+            invalid={!!errors.surname}
+            {...register('surname')}
+          />
+        </Field>
+        <Field
+          label="Parent name *"
+          htmlFor="parentFirstName"
+          error={errors.parentFirstName?.message}
+        >
+          <Input
+            id="parentFirstName"
+            limit={NAME_MAX}
+            invalid={!!errors.parentFirstName}
+            {...register('parentFirstName')}
+          />
+        </Field>
+        <Field
+          label="Parent surname *"
+          htmlFor="parentSurname"
+          error={errors.parentSurname?.message}
+        >
+          <Input
+            id="parentSurname"
+            limit={NAME_MAX}
+            invalid={!!errors.parentSurname}
+            {...register('parentSurname')}
+          />
         </Field>
         <Field label="Mobile *" htmlFor="phone" error={errors.phone?.message}>
           <Input
             id="phone"
-            type="tel"
-            inputMode="tel"
+            digits={10}
             className="num"
             invalid={!!errors.phone}
             {...register('phone')}
@@ -318,6 +358,7 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
         >
           <Input
             id="courseInterest"
+            limit={TEXT_MAX.course}
             placeholder="11th JEE"
             invalid={!!errors.courseInterest}
             {...register('courseInterest')}
@@ -331,12 +372,18 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
           </Select>
         </Field>
         <Field label="Next follow-up *" htmlFor="nextFollowUp" error={errors.nextFollowUp?.message}>
-          <Input
-            id="nextFollowUp"
-            type="date"
-            min={todayIso()}
-            invalid={!!errors.nextFollowUp}
-            {...register('nextFollowUp')}
+          <Controller
+            control={control}
+            name="nextFollowUp"
+            render={({ field }) => (
+              <DateInput
+                id="nextFollowUp"
+                min={todayIso()}
+                invalid={!!errors.nextFollowUp}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
           />
         </Field>
         {formError && (
@@ -411,12 +458,7 @@ function UpdateStageModal({ enquiry, onClose }: { enquiry: Enquiry; onClose: () 
       </div>
       {!closed && (
         <Field label="Next follow-up" htmlFor="next-follow-up">
-          <Input
-            id="next-follow-up"
-            type="date"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-          />
+          <DateInput id="next-follow-up" min={todayIso()} value={next} onChange={setNext} />
           <div className="mt-2 flex gap-2">
             {(
               [

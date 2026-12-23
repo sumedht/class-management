@@ -2,45 +2,52 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { AlertTriangle, Check, Upload } from 'lucide-react';
-import { type StudentInput, studentSchema } from '@kc/shared';
+import {
+  type BulkRow,
+  fullName,
+  parseBulkRows,
+  NAME_MAX,
+  TEXT_MAX,
+  FEE_DIGITS,
+  type StudentInput,
+  studentSchema,
+} from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import { Badge, Button, Card, Field, Input, Select, cx, useToast } from '../../components/ui';
 
-const MAX_ROWS = 500;
-const SAMPLE = `Atharva Salunkhe\tKC11B-013\tSunita Salunkhe\t9822011223\t90000
-Riya Thorat\tKC11B-014\tRamesh Thorat\t982205117\t90000
-Soham Bhagat\tKC11B-001\tVandana Bhagat\t9822033445\t90000
-\tKC11B-016\tAnita Pawar\t9822044556\t90000
-Pallavi Ghule\tKC11B-017\tSuresh Ghule\t9822055667\t90000`;
-
-type Row = {
-  line: number;
-  name: string;
-  rollNo: string;
-  guardianName: string;
-  parentPhone: string;
-  totalFee: string;
+const COLUMNS = {
+  firstName: 'Name',
+  surname: 'Surname',
+  rollNo: 'Roll no',
+  guardianFirstName: 'Parent name',
+  guardianSurname: 'Parent surname',
+  parentPhone: 'Parent phone',
+  totalFee: 'Total fee',
 };
-type Checked = Row & { status: 'ready' | 'error' | 'duplicate'; problem?: string };
+const MAX_ROWS = 500;
+/** The same limits as the Add student form. */
+const BULK_RULES = {
+  firstName: { limit: NAME_MAX },
+  surname: { limit: NAME_MAX },
+  rollNo: { limit: TEXT_MAX.rollNo },
+  guardianFirstName: { limit: NAME_MAX },
+  guardianSurname: { limit: NAME_MAX },
+  parentPhone: { digits: 10 },
+  totalFee: { money: FEE_DIGITS },
+};
+const SAMPLE = [
+  'Atharva Salunkhe KC11B-013 Sunita Salunkhe 9822011223 90000',
+  'Riya Thorat KC11B-014 Ramesh Thorat 982205117 90000',
+  'Soham Bhagat KC11B-001 Vandana Bhagat 9822033445 90000',
+  ' Pawar KC11B-016 Anita Pawar 9822044556 90000',
+  'Pallavi Ghule KC11B-017 Suresh Ghule 9822055667 90000',
+]
+  .join('\n')
+  .replaceAll(' ', '\t');
 
-function parse(text: string): Row[] {
-  return text
-    .split(/\r?\n/)
-    .map((l, i) => ({ l, i }))
-    .filter(({ l }) => l.trim().length > 0)
-    .map(({ l, i }) => {
-      const c = l.split('\t').map((x) => x.trim());
-      return {
-        line: i + 1,
-        name: c[0] ?? '',
-        rollNo: c[1] ?? '',
-        guardianName: c[2] ?? '',
-        parentPhone: c[3] ?? '',
-        totalFee: c[4] ?? '',
-      };
-    });
-}
+type Row = BulkRow;
+type Checked = Row & { status: 'ready' | 'error' | 'duplicate'; problem?: string };
 
 function check(rows: Row[], batchId: string, existing: Set<string>): Checked[] {
   const seen = new Set<string>();
@@ -58,9 +65,7 @@ function check(rows: Row[], batchId: string, existing: Set<string>): Checked[] {
       const msg =
         field === 'parentPhone'
           ? `Phone has ${r.parentPhone.replace(/\D/g, '').length} digits`
-          : field === 'name'
-            ? 'Name missing'
-            : issue.message;
+          : issue.message;
       return { ...r, status: 'error', problem: msg };
     }
     return { ...r, status: 'ready' };
@@ -107,7 +112,7 @@ export function BulkPastePage() {
   });
 
   const review = () => {
-    const parsed = parse(text);
+    const parsed = parseBulkRows(text);
     if (!batchId) return setStepError('Pick the batch to import into.');
     if (parsed.length === 0) return setStepError('Paste at least one row from Excel.');
     if (parsed.length > MAX_ROWS)
@@ -141,7 +146,7 @@ export function BulkPastePage() {
             <Field
               label="Rows from Excel"
               htmlFor="rows"
-              hint="Copy these columns in order: Name, Roll no, Parent name, Parent phone, Total fee. Select the cells in Excel, copy, and paste here."
+              hint="Copy these columns in order: Name, Surname, Roll no, Parent name, Parent surname, Parent phone, Total fee. Select the cells in Excel, copy, and paste here."
             >
               <textarea
                 id="rows"
@@ -149,7 +154,7 @@ export function BulkPastePage() {
                 onChange={(e) => setText(e.target.value)}
                 rows={10}
                 className="num w-full rounded-lg border border-line-2 p-3 text-xs outline-none focus:border-brand focus:ring-2 focus:ring-brand-100"
-                placeholder="Aarav Patil	KC11A-012	Sunita Patil	9822012345	90000"
+                placeholder="Aarav	Patil	KC11A-012	Sunita	Patil	9822012345	90000"
               />
             </Field>
             {import.meta.env.DEV && (
@@ -217,7 +222,9 @@ export function BulkPastePage() {
                       />
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-semibold">{r.name || '(no name)'}</div>
+                      <div className="truncate font-semibold">
+                        {fullName(r.firstName, r.surname) || '(no name)'}
+                      </div>
                       <div className="num text-xs text-muted">
                         {r.rollNo || '—'} · row {r.line}
                       </div>
@@ -230,21 +237,20 @@ export function BulkPastePage() {
                   </button>
                   {editing === i && (
                     <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      {(['name', 'rollNo', 'guardianName', 'parentPhone', 'totalFee'] as const).map(
-                        (k) => (
-                          <Input
-                            key={k}
-                            aria-label={k}
-                            placeholder={k}
-                            value={r[k]}
-                            onChange={(e) =>
-                              setRows((rs) =>
-                                rs.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)),
-                              )
-                            }
-                          />
-                        ),
-                      )}
+                      {(Object.keys(COLUMNS) as (keyof typeof COLUMNS)[]).map((k) => (
+                        <Input
+                          key={k}
+                          {...BULK_RULES[k]}
+                          aria-label={COLUMNS[k]}
+                          placeholder={COLUMNS[k]}
+                          value={r[k]}
+                          onChange={(e) =>
+                            setRows((rs) =>
+                              rs.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)),
+                            )
+                          }
+                        />
+                      ))}
                     </div>
                   )}
                 </li>

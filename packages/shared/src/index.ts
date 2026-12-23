@@ -11,12 +11,33 @@ export type Role = (typeof ROLES)[number];
 /* Shared field rules                                                  */
 /* ------------------------------------------------------------------ */
 
-/** Indian mobile: 10 digits starting 6-9. Accepts optional +91 / spaces in input. */
+/** Indian mobile: exactly 10 digits. Accepts optional +91 / spaces in input. */
+/** Longest name, and longest surname, of a person (student, parent, staff). */
+export const NAME_MAX = 20;
+/** Fees, installments and payments: at most 6 digits, ₹9,99,999. */
+export const FEE_DIGITS = 6;
+export const FEE_MAX = 10 ** FEE_DIGITS - 1;
+/** Rent or a salary bill can be larger than one student's fee. */
+export const EXPENSE_DIGITS = 7;
+/** Longest text in each of the other fields. The forms stop typing at the same length. */
+export const TEXT_MAX = {
+  rollNo: 20,
+  batch: 30,
+  course: 30,
+  subject: 30,
+  test: 50,
+  reference: 30,
+  description: 60,
+  reason: 100,
+  username: 40,
+  password: 100,
+} as const;
+
 export const indianMobile = z
   .string()
   .trim()
   .transform((v) => v.replace(/[\s-]/g, '').replace(/^\+?91(?=\d{10}$)/, ''))
-  .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number starting with 6-9'));
+  .pipe(z.string().regex(/^\d{10}$/, 'Mobile number must be exactly 10 digits'));
 
 /**
  * Whole rupees. Accepts a number, or text the way people type or copy it from Excel:
@@ -38,8 +59,59 @@ export const rupees = z
       .max(10_000_000, 'Amount looks too large'),
   );
 
-const requiredText = (label: string, max = 80) =>
-  z.string().trim().min(1, `${label} is required`).max(max, `${label} is too long`);
+const tooManyDigits = (n: number) => `Use at most ${n} digits`;
+/** An amount in a student's fees. */
+export const feeRupees = rupees.refine((v) => v <= FEE_MAX, tooManyDigits(FEE_DIGITS));
+const expenseRupees = rupees.refine((v) => v < 10 ** EXPENSE_DIGITS, tooManyDigits(EXPENSE_DIGITS));
+
+const requiredText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} is required`)
+    .max(max, `${label} can be at most ${max} characters`);
+
+/** Letters in any script (Marathi too), with spaces, dots, apostrophes and dashes. */
+const personName = (label: string) =>
+  z
+    .string()
+    .transform((v) => v.trim().replace(/\s+/g, ' '))
+    .pipe(
+      requiredText(label, NAME_MAX).refine(
+        (v) => !v || /^\p{L}[\p{L}\p{M}\u200c\u200d .'’-]*$/u.test(v),
+        `${label} can have letters only`,
+      ),
+    );
+
+export const fullName = (first: string, surname: string) => `${first} ${surname}`.trim();
+
+/**
+ * Splits a full name for editing. `surname` is what was saved with it; names saved before there
+ * was a surname field have none, and their last word is taken as the surname.
+ */
+export function splitName(full: string, surname?: string) {
+  const name = full.trim();
+  const at =
+    surname && name.endsWith(` ${surname}`)
+      ? name.length - surname.length - 1
+      : name.lastIndexOf(' ');
+  return at < 0
+    ? { first: name, surname: '' }
+    : { first: name.slice(0, at).trim(), surname: name.slice(at + 1) };
+}
+
+/**
+ * For editing: a value saved before a limit existed is accepted while it stays unchanged, so the
+ * other fields can still be corrected. A changed value must follow the rule.
+ */
+const orUnchanged = (old: string, rule: z.ZodType<string, string>) =>
+  z.string().transform((v, ctx) => {
+    if (v.trim() === old) return old;
+    const r = rule.safeParse(v);
+    if (r.success) return r.data;
+    ctx.addIssue({ code: 'custom', message: r.error.issues[0]!.message });
+    return z.NEVER;
+  });
 
 /** A real calendar day. Years outside 2010-2100 are typing slips such as 0026. */
 export const isoDate = z
@@ -67,37 +139,56 @@ export const REMINDERS_ENABLED: boolean = false;
 /* ------------------------------------------------------------------ */
 
 export const loginSchema = z.object({
-  username: requiredText('Username or mobile number', 100),
-  password: z.string().min(1, 'Password is required'),
+  username: requiredText('Username or mobile number', TEXT_MAX.username),
+  password: z
+    .string()
+    .min(1, 'Password is required')
+    .max(TEXT_MAX.password, 'Password is too long'),
   keepSignedIn: z.boolean(),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export const studentSchema = z.object({
-  name: requiredText('Student name'),
+  firstName: personName('Name'),
+  surname: personName('Surname'),
   batchId: z.string().min(1, 'Pick a batch'),
   // The form shows it in capitals, so it is saved in capitals.
-  rollNo: requiredText('Roll number', 20).transform((v) => v.toUpperCase()),
-  guardianName: requiredText('Parent name'),
+  rollNo: requiredText('Roll number', TEXT_MAX.rollNo)
+    .refine(
+      (v) => !v || /^[A-Za-z0-9][A-Za-z0-9/-]*$/.test(v),
+      'Use letters, digits and dashes only',
+    )
+    .transform((v) => v.toUpperCase()),
+  guardianFirstName: personName('Parent name'),
+  guardianSurname: personName('Parent surname'),
   parentPhone: indianMobile,
-  totalFee: rupees,
+  totalFee: feeRupees,
   whatsappConsent: z.boolean(),
 });
 export type StudentInput = z.input<typeof studentSchema>;
 
 /** Correcting a student. Fees change only through the installment plan and payments. */
-export const studentUpdateSchema = studentSchema.pick({
-  name: true,
-  batchId: true,
-  rollNo: true,
-  guardianName: true,
-  parentPhone: true,
-});
-export type StudentUpdateInput = z.input<typeof studentUpdateSchema>;
+export const studentUpdateSchema = (
+  old: Pick<StudentForOwner, 'name' | 'surname' | 'rollNo' | 'guardianName' | 'guardianSurname'>,
+) => {
+  const own = splitName(old.name, old.surname);
+  const parent = splitName(old.guardianName, old.guardianSurname);
+  return z.object({
+    firstName: orUnchanged(own.first, studentSchema.shape.firstName),
+    surname: orUnchanged(own.surname, studentSchema.shape.surname),
+    batchId: studentSchema.shape.batchId,
+    rollNo: orUnchanged(old.rollNo, studentSchema.shape.rollNo),
+    guardianFirstName: orUnchanged(parent.first, studentSchema.shape.guardianFirstName),
+    guardianSurname: orUnchanged(parent.surname, studentSchema.shape.guardianSurname),
+    parentPhone: indianMobile,
+  });
+};
+export type StudentUpdate = z.output<ReturnType<typeof studentUpdateSchema>>;
+export type StudentUpdateInput = z.input<ReturnType<typeof studentUpdateSchema>>;
 
 export const batchSchema = z.object({
-  name: requiredText('Batch name', 60),
-  course: requiredText('Course', 60),
+  name: requiredText('Batch name', TEXT_MAX.batch),
+  course: requiredText('Course', TEXT_MAX.course),
   academicYear: z
     .string()
     .trim()
@@ -112,11 +203,16 @@ export const batchSchema = z.object({
     .pipe(z.string().regex(/^[A-Z0-9]{2,12}$/, 'Use 2-12 letters and digits, e.g. KC11A')),
 });
 export type BatchInput = z.input<typeof batchSchema>;
+export const batchUpdateSchema = (old: { name: string; course: string }) =>
+  batchSchema.extend({
+    name: orUnchanged(old.name, batchSchema.shape.name),
+    course: orUnchanged(old.course, batchSchema.shape.course),
+  });
 
 export const newPasswordSchema = z
   .string()
   .min(8, 'Use at least 8 characters')
-  .max(100, 'Password is too long');
+  .max(TEXT_MAX.password, 'Password is too long');
 export const resetPasswordSchema = z.object({
   token: z.string().min(20, 'This link is not valid').max(200, 'This link is not valid'),
   password: newPasswordSchema,
@@ -127,15 +223,27 @@ export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
 export const paymentSchema = z
   .object({
-    amount: rupees,
+    amount: feeRupees,
     mode: z.enum(PAYMENT_MODES),
     date: isoDate,
-    reference: z.string().trim().max(40, 'Reference is too long'),
+    reference: z
+      .string()
+      .trim()
+      .max(TEXT_MAX.reference, `Use at most ${TEXT_MAX.reference} characters`),
   })
   .refine((p) => p.mode === 'Cash' || p.mode === 'UPI' || p.reference.length > 0, {
     path: ['reference'],
     message: 'Reference number is required for bank transfer and cheque',
+  })
+  .refine((p) => p.mode !== 'Cheque' || !p.reference || /^\d{6}$/.test(p.reference), {
+    path: ['reference'],
+    message: 'Cheque number is 6 digits',
   });
+export const voidReason = z
+  .string()
+  .trim()
+  .min(3, 'Give a reason (at least 3 characters)')
+  .max(TEXT_MAX.reason, `Use at most ${TEXT_MAX.reason} characters`);
 export type PaymentInput = z.input<typeof paymentSchema>;
 
 export const ENQUIRY_SOURCES = ['Walk-in', 'Website', 'Referral', 'Instagram', 'Pamphlet'] as const;
@@ -150,10 +258,12 @@ export type EnquirySource = (typeof ENQUIRY_SOURCES)[number];
 export type EnquiryStage = (typeof ENQUIRY_STAGES)[number];
 
 export const enquirySchema = z.object({
-  name: requiredText('Student name'),
-  parentName: requiredText('Parent name'),
+  firstName: personName('Name'),
+  surname: personName('Surname'),
+  parentFirstName: personName('Parent name'),
+  parentSurname: personName('Parent surname'),
   phone: indianMobile,
-  courseInterest: requiredText('Course interest'),
+  courseInterest: requiredText('Course interest', TEXT_MAX.course),
   source: z.enum(ENQUIRY_SOURCES),
   nextFollowUp: isoDate,
 });
@@ -161,10 +271,11 @@ export type EnquiryInput = z.input<typeof enquirySchema>;
 
 export const STAFF_ROLES = ['Teacher', 'Front desk'] as const;
 export const staffSchema = z.object({
-  name: requiredText('Name'),
+  firstName: personName('Name'),
+  surname: personName('Surname'),
   mobile: indianMobile,
   role: z.enum(STAFF_ROLES),
-  subject: z.string().trim().max(40),
+  subject: z.string().trim().max(TEXT_MAX.subject, `Use at most ${TEXT_MAX.subject} characters`),
   batchIds: z.array(z.string()).min(1, 'Assign at least one batch'),
 });
 export type StaffInput = z.input<typeof staffSchema>;
@@ -181,9 +292,9 @@ export const EXPENSE_CATEGORIES = [
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
 export const expenseSchema = z.object({
-  description: requiredText('Description', 120),
+  description: requiredText('Description', TEXT_MAX.description),
   category: z.enum(EXPENSE_CATEGORIES),
-  amount: rupees,
+  amount: expenseRupees,
   date: isoDate,
   mode: z.enum(PAYMENT_MODES),
   /** false = owed but not paid yet (for example a pending salary). */
@@ -214,12 +325,29 @@ export const installmentPlanSchema = z.object({
 });
 export type InstallmentPlanInput = z.input<typeof installmentPlanSchema>;
 
+/**
+ * The 6-digit limit for a plan. Amounts and a total that were already saved above it may stay,
+ * so an old plan can still be changed. Returns the problem, or null.
+ */
+export function planLimitError(next: number[], old: number[]) {
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  if (next.some((a) => a > FEE_MAX && !old.includes(a)))
+    return `Each installment can be at most ${formatINR(FEE_MAX)}`;
+  if (sum(next) > Math.max(FEE_MAX, sum(old)))
+    return `The total fee can be at most ${formatINR(FEE_MAX)}`;
+  return null;
+}
+
 export const testSchema = z.object({
-  name: requiredText('Test name'),
-  subject: requiredText('Subject', 40),
+  name: requiredText('Test name', TEXT_MAX.test),
+  subject: requiredText('Subject', TEXT_MAX.subject),
   batchId: z.string().min(1, 'Pick a batch'),
   date: isoDate,
-  maxMarks: z.coerce.number().int().min(1, 'Max marks must be at least 1').max(1000),
+  maxMarks: z.coerce
+    .number({ error: 'Enter a number' })
+    .int('Use a whole number')
+    .min(1, 'Max marks must be at least 1')
+    .max(1000, 'Max marks can be at most 1000'),
 });
 export type TestInput = z.input<typeof testSchema>;
 
@@ -273,6 +401,9 @@ export interface StudentPublic {
 
 /** Owner-only fields (fees and parent contact). Never sent to teachers. */
 export interface StudentPrivate {
+  /** Set when the name was saved with a separate surname; `name` is always the full name. */
+  surname?: string;
+  guardianSurname?: string;
   guardianName: string;
   parentPhone: string;
   totalFee: number;
@@ -604,4 +735,92 @@ export function nextRollNo(prefix: string, used: string[]) {
     return m ? Math.max(max, Number(m[0])) : max;
   }, 0);
   return start + String(last + 1).padStart(3, '0');
+}
+
+/* ------------------------------------------------------------------ */
+/* What a field accepts while typing                                   */
+/* ------------------------------------------------------------------ */
+
+export type TypingRule = { digits: number } | { money: number } | { limit: number };
+
+/**
+ * Decides what a field shows after a key press or a paste. Text that would go over the limit is
+ * refused as a whole and never cut short, because half a phone number or amount is a wrong one.
+ */
+export function fitInput(prev: string, next: string, rule: TypingRule) {
+  const refuse = (note: string) => ({ value: prev, note });
+  if ('limit' in rule)
+    return next.length > rule.limit && next.length > prev.length
+      ? refuse(`At most ${rule.limit} characters`)
+      : { value: next, note: '' };
+  if ('digits' in rule) {
+    if (rule.digits === 10) {
+      // "+91" typed in front of a mobile number disappears once the number itself starts.
+      if (/^\+9?1?$/.test(next.trim())) return { value: next.trim(), note: '' };
+      next = next.replace(/^\s*\+\s*91/, '');
+    }
+    let v = next.replace(/\D/g, '');
+    if (rule.digits === 10 && v.length > 10) v = v.replace(/^(91|0)(?=\d{10}$)/, '');
+    if (v.length > rule.digits && v.length > prev.length)
+      return refuse(
+        `Only ${rule.digits} digits${rule.digits === 10 ? ', without +91 or 0 in front' : ''}`,
+      );
+    return { value: v, note: /[^\d\s+()-]/.test(next) ? 'Numbers only' : '' };
+  }
+  const bare = next.replace(/^\s*(₹|rs\.?)/i, '');
+  const v = bare.replace(/[^\d.,]/g, '');
+  const whole = (x: string) => x.split('.')[0]!.replace(/\D/g, '').length;
+  if (whole(v) > rule.money && whole(v) > whole(prev))
+    return refuse(`At most ${rule.money} digits`);
+  return { value: v, note: /[^\d.,\s]/.test(bare) ? 'Numbers only' : '' };
+}
+
+/** One line pasted from Excel on the bulk screen, checked later with `studentSchema`. */
+export type BulkRow = {
+  line: number;
+  firstName: string;
+  surname: string;
+  rollNo: string;
+  guardianFirstName: string;
+  guardianSurname: string;
+  parentPhone: string;
+  totalFee: string;
+};
+
+/**
+ * Reads: Name, Surname, Roll no, Parent name, Parent surname, Parent phone, Total fee.
+ * A sheet with only 5 columns has full names in one column each; those are split at the last word.
+ */
+export function parseBulkRows(text: string): BulkRow[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l, i) => ({ line: i + 1, c: l.split('\t').map((x) => x.trim()) }))
+    .filter(({ c }) => c.some(Boolean));
+  const joined = lines.every(({ c }) => c.slice(5).every((x) => !x));
+  return lines.map(({ line, c }) => {
+    const at = (i: number) => c[i] ?? '';
+    if (!joined)
+      return {
+        line,
+        firstName: at(0),
+        surname: at(1),
+        rollNo: at(2),
+        guardianFirstName: at(3),
+        guardianSurname: at(4),
+        parentPhone: at(5),
+        totalFee: at(6),
+      };
+    const own = splitName(at(0));
+    const parent = splitName(at(2));
+    return {
+      line,
+      firstName: own.first,
+      surname: own.surname,
+      rollNo: at(1),
+      guardianFirstName: parent.first,
+      guardianSurname: parent.surname,
+      parentPhone: at(3),
+      totalFee: at(4),
+    };
+  });
 }

@@ -79,6 +79,7 @@ export function BatchDirectoryPage() {
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
+              maxLength={50}
               placeholder="Search name or roll no"
               className="pl-9"
             />

@@ -213,9 +213,12 @@ export function MarksEntryPage() {
                     inputMode="decimal"
                     value={r.v}
                     placeholder="–"
-                    onChange={(e) =>
-                      setValues((s) => ({ ...s, [r.studentId]: e.target.value.trim() }))
-                    }
+                    onChange={(e) => {
+                      // Marks such as 41.5, or AB. Any other key is ignored.
+                      const v = e.target.value.trim();
+                      if (/^(ab?|\d{0,4}(\.\d?)?)$/i.test(v))
+                        setValues((s) => ({ ...s, [r.studentId]: v }));
+                    }}
                     className={cx(
                       'num h-10 w-full rounded-lg border px-2 text-center outline-none focus:ring-2',
                       err

@@ -1,6 +1,8 @@
 import {
   installmentPlanSchema,
   paymentSchema,
+  planLimitError,
+  voidReason,
   type DueItem,
   type FeeSummary,
   type Ledger,
@@ -360,8 +362,8 @@ export async function recordPayment(
 
 export async function voidReceipt(db: DbOrTx, actor: Actor | null, no: string, reason: unknown) {
   const a = requireOwner(actor);
-  if (typeof reason !== 'string' || reason.trim().length < 3)
-    throw invalid({ reason: 'Give a reason' });
+  const why = voidReason.safeParse(reason ?? '');
+  if (!why.success) throw invalid({ reason: why.error.issues[0]!.message });
   const id = await db.transaction(async (tx) => {
     const byNo = sql`lower(${payments.receiptNo}) = lower(${no})`;
     const found = await tx.query.payments.findFirst({ where: byNo });
@@ -372,7 +374,7 @@ export async function voidReceipt(db: DbOrTx, actor: Actor | null, no: string, r
     if (p.voidedAt) throw conflict('This receipt is already void.');
     await tx
       .update(payments)
-      .set({ voidedAt: sql`now()`, voidReason: reason.trim().slice(0, 300) })
+      .set({ voidedAt: sql`now()`, voidReason: why.data })
       .where(eq(payments.id, p.id));
     // The other payments move up, so the earliest installments are always the paid ones.
     await reapplyPayments(tx, p.studentId);
@@ -383,7 +385,7 @@ export async function voidReceipt(db: DbOrTx, actor: Actor | null, no: string, r
       { type: 'payment', id: p.id },
       {
         before: { voided: false },
-        after: { voided: true, reason: reason.trim() },
+        after: { voided: true, reason: why.data },
       },
     );
     return p.id;
@@ -528,6 +530,11 @@ export async function updatePlan(
   const studentId = await db.transaction(async (tx) => {
     const student = await lockStudent(tx, idOrRoll);
     const old = await installmentRows(tx, student.id);
+    const tooBig = planLimitError(
+      plan.map((p) => toRupees(p.amountPaise)),
+      old.map((o) => toRupees(o.amountPaise)),
+    );
+    if (tooBig) throw invalid({ installments: tooBig });
     const paidTotal = (await validPayments(tx, student.id)).reduce((s, p) => s + p.amountPaise, 0);
     const newTotal = plan.reduce((s, p) => s + p.amountPaise, 0);
     if (newTotal < paidTotal)

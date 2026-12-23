@@ -4,6 +4,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
+  NAME_MAX,
+  splitName,
+  TEXT_MAX,
   type StudentForOwner,
   type StudentUpdateInput,
   formatINR,
@@ -52,6 +55,8 @@ export function EditStudentPage() {
 }
 
 function EditForm({ student: s }: { student: StudentForOwner }) {
+  const own = splitName(s.name, s.surname);
+  const parent = splitName(s.guardianName, s.guardianSurname);
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -71,12 +76,14 @@ function EditForm({ student: s }: { student: StudentForOwner }) {
     watch,
     formState: { errors },
   } = useForm<StudentUpdateInput>({
-    resolver: zodResolver(studentUpdateSchema),
+    resolver: zodResolver(studentUpdateSchema(s)),
     defaultValues: {
-      name: s.name,
+      firstName: own.first,
+      surname: own.surname,
       batchId: s.batchId,
       rollNo: s.rollNo,
-      guardianName: s.guardianName,
+      guardianFirstName: parent.first,
+      guardianSurname: parent.surname,
       parentPhone: s.parentPhone,
     },
   });
@@ -110,8 +117,21 @@ function EditForm({ student: s }: { student: StudentForOwner }) {
           save.mutate(v);
         })}
       >
-        <Field label="Student name *" htmlFor="name" error={errors.name?.message}>
-          <Input id="name" invalid={!!errors.name} {...register('name')} />
+        <Field label="Student name *" htmlFor="firstName" error={errors.firstName?.message}>
+          <Input
+            id="firstName"
+            limit={NAME_MAX}
+            invalid={!!errors.firstName}
+            {...register('firstName')}
+          />
+        </Field>
+        <Field label="Student surname *" htmlFor="surname" error={errors.surname?.message}>
+          <Input
+            id="surname"
+            limit={NAME_MAX}
+            invalid={!!errors.surname}
+            {...register('surname')}
+          />
         </Field>
         <Field
           label="Batch *"
@@ -134,9 +154,34 @@ function EditForm({ student: s }: { student: StudentForOwner }) {
         <Field label="Roll number *" htmlFor="rollNo" error={errors.rollNo?.message}>
           <Input
             id="rollNo"
+            limit={TEXT_MAX.rollNo}
             className="num uppercase"
             invalid={!!errors.rollNo}
             {...register('rollNo')}
+          />
+        </Field>
+        <Field
+          label="Parent name *"
+          htmlFor="guardianFirstName"
+          error={errors.guardianFirstName?.message}
+        >
+          <Input
+            id="guardianFirstName"
+            limit={NAME_MAX}
+            invalid={!!errors.guardianFirstName}
+            {...register('guardianFirstName')}
+          />
+        </Field>
+        <Field
+          label="Parent surname *"
+          htmlFor="guardianSurname"
+          error={errors.guardianSurname?.message}
+        >
+          <Input
+            id="guardianSurname"
+            limit={NAME_MAX}
+            invalid={!!errors.guardianSurname}
+            {...register('guardianSurname')}
           />
         </Field>
         <Field label="Total course fee">
@@ -151,9 +196,6 @@ function EditForm({ student: s }: { student: StudentForOwner }) {
             </Link>
           </div>
         </Field>
-        <Field label="Parent name *" htmlFor="guardianName" error={errors.guardianName?.message}>
-          <Input id="guardianName" invalid={!!errors.guardianName} {...register('guardianName')} />
-        </Field>
         <Field
           label="Parent mobile number *"
           htmlFor="parentPhone"
@@ -162,8 +204,7 @@ function EditForm({ student: s }: { student: StudentForOwner }) {
         >
           <Input
             id="parentPhone"
-            type="tel"
-            inputMode="tel"
+            digits={10}
             className="num"
             invalid={!!errors.parentPhone}
             {...register('parentPhone')}

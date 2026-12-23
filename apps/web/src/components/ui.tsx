@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { type TypingRule, fitInput } from '@kc/shared';
 import { ApiError } from '../api/client';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -159,6 +161,9 @@ export const Avatar = ({ name, tone = 'brand' }: { name: string; tone?: 'brand' 
 
 /* ---------------------------------------------------------------- Form fields */
 
+/** Lets an input tell its field why a key press or paste was refused. */
+const FieldNote = createContext<(note: string) => void>(() => {});
+
 export function Field({
   label,
   error,
@@ -172,13 +177,18 @@ export function Field({
   children: ReactNode;
   htmlFor?: string;
 }) {
+  const [note, setNote] = useState('');
   return (
     <div className="space-y-1">
       <label htmlFor={htmlFor} className="block text-xs font-semibold text-ink-2">
         {label}
       </label>
-      {children}
-      {error ? (
+      <FieldNote.Provider value={setNote}>{children}</FieldNote.Provider>
+      {note ? (
+        <p role="status" className="text-xs text-warn">
+          {note}
+        </p>
+      ) : error ? (
         <p role="alert" className="text-xs text-bad">
           {error}
         </p>
@@ -195,17 +205,56 @@ const inputCls = (invalid?: boolean) =>
     invalid ? 'border-bad focus:border-bad focus:ring-bad-50' : 'border-line-2',
   );
 
-export const Input = forwardRef<
-  HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }
->(({ invalid, className, ...rest }, ref) => (
-  <input
-    ref={ref}
-    aria-invalid={invalid || undefined}
-    className={cx(inputCls(invalid), className)}
-    {...rest}
-  />
-));
+type InputProps = InputHTMLAttributes<HTMLInputElement> & {
+  invalid?: boolean;
+  /** Digits only, at most this many: 10 for a mobile number. */
+  digits?: number;
+  /** An amount in rupees with at most this many digits. Commas may be typed. */
+  money?: number;
+  /** Text of at most this many characters. */
+  limit?: number;
+};
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(
+  ({ invalid, className, digits, money, limit, onChange, onFocus, onBlur, ...rest }, ref) => {
+    const setNote = useContext(FieldNote);
+    const last = useRef('');
+    const rule: TypingRule | null = digits
+      ? { digits }
+      : money
+        ? { money }
+        : limit
+          ? { limit }
+          : null;
+    return (
+      <input
+        ref={ref}
+        aria-invalid={invalid || undefined}
+        className={cx(inputCls(invalid), className)}
+        {...(digits ? { type: 'tel', inputMode: 'numeric' } : {})}
+        {...(money ? { inputMode: 'numeric' } : {})}
+        {...rest}
+        onFocus={(e) => {
+          last.current = e.target.value;
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          if (rule) setNote('');
+          onBlur?.(e);
+        }}
+        onChange={(e) => {
+          if (rule) {
+            const { value, note } = fitInput(last.current, e.target.value, rule);
+            setNote(note);
+            if (e.target.value !== value) e.target.value = value;
+            last.current = value;
+          }
+          onChange?.(e);
+        }}
+      />
+    );
+  },
+);
 
 export const Select = forwardRef<
   HTMLSelectElement,
