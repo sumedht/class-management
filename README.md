@@ -13,6 +13,7 @@ apps/web          React + Vite PWA (TanStack Router, TanStack Query, Tailwind, R
 apps/api          Fastify API: sessions, roles, business rules, Drizzle migrations, seed, background jobs
 packages/shared   Zod schemas and response types used by both the web app and the API
 docker-compose.yml  Local PostgreSQL 17 (same major version as production)
+deploy            Production: Dockerfile, Caddy (HTTPS), server setup, deploy, backup and restore scripts
 ```
 
 ## Local setup
@@ -62,7 +63,7 @@ The dev build shows the right sign-in under the login form. The seed refuses to 
 
 Set it where the web app is built: in Vercel under Project settings > Environment Variables (then
 redeploy), or locally in `apps/web/.env.local` or the shell, e.g. `VITE_DATA_SOURCE=demo pnpm dev:web`.
-When the API is hosted, set `VITE_DATA_SOURCE=api` in Vercel and forward `/api/` to the API.
+The production server in `deploy/` always builds with `api`.
 
 ## How the backend works
 
@@ -88,34 +89,34 @@ When the API is hosted, set `VITE_DATA_SOURCE=api` in Vercel and forward `/api/`
 
 ## Running in production
 
-The API is a plain Node.js process; the database can be any PostgreSQL 17 (for example Supabase).
+One Ubuntu 24.04 server runs everything in Docker: PostgreSQL 17, the API, and Caddy, which serves the web
+app and handles HTTPS. All of it is in `deploy/`.
 
-1. Create the database and copy its connection string. On Supabase use the **direct** or **session
-   pooler** URL (port 5432) with `?sslmode=require`, not the transaction pooler (6543), because the job
-   runner needs a session.
-2. Set environment variables on the server (never in Git):
+First time, as root, after an A record for the address points to the server:
 
-   | Variable            | Production value                                                  |
-   | ------------------- | ----------------------------------------------------------------- |
-   | `NODE_ENV`          | `production`                                                      |
-   | `DATABASE_URL`      | the connection string from step 1                                 |
-   | `COOKIE_SECURE`     | `true` (the site must be on HTTPS)                                |
-   | `TRUST_PROXY`       | `true` if behind Nginx/Caddy/a load balancer                      |
-   | `PORT`              | default `3000`                                                    |
-   | `DATABASE_POOL_MAX` | default `10`; lower it on small database plans                    |
-   | `CORS_ORIGINS`      | only if the web app is served from a different origin than `/api` |
+```bash
+git clone https://github.com/sumedht/class-management.git /opt/kc && cd /opt/kc
+bash deploy/setup-server.sh admin.kshirsagarclasses.in   # firewall, Docker, secrets, nightly backup, deploy
+alias kc='docker compose -f /opt/kc/deploy/docker-compose.yml run --rm api node dist/cli.js'
+kc create-owner <username> "Full Name"                      # prints a password once
+kc add-batch "11th Batch A" "JEE Foundation" 2026-27 KC11A   # once per batch
+```
 
-3. Build and start:
+| Task                    | Command                                                                   |
+| ----------------------- | ------------------------------------------------------------------------- |
+| Release a new version   | `cd /opt/kc && git pull && bash deploy/deploy.sh`                         |
+| Reset an owner password | `kc reset-owner-password <username>`                                      |
+| Back up now             | `bash /opt/kc/deploy/backup.sh`                                           |
+| Restore a backup        | `bash /opt/kc/deploy/restore.sh /var/backups/kc/<file>.dump`              |
+| See API logs            | `docker compose -f /opt/kc/deploy/docker-compose.yml logs --tail 100 api` |
 
-   ```bash
-   pnpm install --frozen-lockfile && pnpm build
-   node apps/api/dist/migrate.js                                # apply migrations (every deploy)
-   node apps/api/dist/cli.js create-owner <username> "Full Name"  # once; prints a temporary password
-   node apps/api/dist/main.js
-   ```
-
-4. Serve `apps/web/dist` as static files and forward `/api/` to the API from the same domain (for example
-   `admin.kshirsagarclasses.in`), so the session cookie stays first-party. `GET /healthz` is the uptime check.
+- **Secrets:** the database password is generated on the server in `deploy/.env` and is never committed.
+- **Backups:** nightly at 1:30 AM India time, and before every release, in `/var/backups/kc` for 30 days. Copy
+  them off the server weekly: `scp 'root@<server>:/var/backups/kc/*.dump' <folder>`. For automatic uploads,
+  configure an [rclone](https://rclone.org) remote and set `OFFSITE_REMOTE=<remote>:<folder>` in `deploy/.env`.
+- **Uptime check:** `GET /healthz`.
+- **Other hosts:** the API is a plain Node.js process that needs `NODE_ENV=production`, `DATABASE_URL`,
+  `COOKIE_SECURE=true` and, behind a proxy, `TRUST_PROXY=true`. See `apps/api/src/config.ts` for every setting.
 
 ## Screens
 
