@@ -63,7 +63,7 @@ export function ReceiptsPage() {
               body={q ? undefined : 'Receipts appear here after you record a payment.'}
             />
           ) : (
-            <ul className="max-h-[70vh] divide-y divide-line overflow-y-auto">
+            <ul className="divide-y divide-line">
               {list.data.items.map((r) => (
                 <li key={r.no}>
                   <Link
