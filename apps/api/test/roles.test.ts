@@ -13,6 +13,7 @@ beforeAll(async () => {
 const PRIVATE_FIELDS = [
   'parentPhone',
   'guardianName',
+  'guardianSurname',
   'totalFee',
   'paid',
   'feeStatus',

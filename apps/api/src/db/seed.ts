@@ -8,6 +8,7 @@
  *   KC11A-003 / 1234 on Parent tab   (parent portal)
  */
 import { eq, sql } from 'drizzle-orm';
+import { splitName } from '@kc/shared';
 import type { AttendanceMark, ExpenseInput, PaymentMode } from '@kc/shared';
 import { schema, createDb, type Db } from './client';
 import { hashSecret, type Actor } from '../lib/auth';
@@ -273,7 +274,12 @@ export async function seed(db: Db) {
       amount: p.amount,
       mode: p.mode,
       date: p.date,
-      reference: p.mode === 'Cash' || p.mode === 'UPI' ? '' : `REF${4500 + i}`,
+      reference:
+        p.mode === 'Cheque'
+          ? String(100_450 + i)
+          : p.mode === 'Bank Transfer'
+            ? `REF${4500 + i}`
+            : '',
     });
 
   // Attendance for the last 14 class days
@@ -316,16 +322,23 @@ export async function seed(db: Db) {
 
   // Enquiries and expenses
   for (const [name, parentName, phone, courseInterest, source, stage, follow] of ENQUIRIES) {
+    const own = splitName(name);
+    const parent = splitName(parentName);
     const e = await createEnquiry(db, actor, {
-      name,
-      parentName,
+      firstName: own.first,
+      surname: own.surname,
+      parentFirstName: parent.first,
+      parentSurname: parent.surname,
       phone,
       courseInterest,
       source,
-      nextFollowUp: addDays(day0, follow),
+      nextFollowUp: day0,
     });
-    if (stage !== 'New')
-      await db.update(schema.enquiries).set({ stage }).where(eq(schema.enquiries.id, e.id));
+    // Set directly: some demo follow-ups are overdue, which the form does not allow.
+    await db
+      .update(schema.enquiries)
+      .set({ stage, nextFollowUp: addDays(day0, follow) })
+      .where(eq(schema.enquiries.id, e.id));
   }
   for (const [d, description, category, mode, amount, paid = true] of EXPENSES)
     await addExpense(db, actor, {

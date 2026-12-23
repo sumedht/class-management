@@ -15,10 +15,12 @@ describe('students', () => {
   it('adds a student with a 3-installment fee plan and rejects a duplicate roll number', async () => {
     const batch = (await owner.get('/batches')).body[0];
     const input = {
-      name: 'Test Student',
+      firstName: 'Test',
+      surname: 'Student',
       batchId: batch.id,
       rollNo: 'KC-T-001',
-      guardianName: 'Test Parent',
+      guardianFirstName: 'Test',
+      guardianSurname: 'Parent',
       parentPhone: '+91 90000 00001',
       totalFee: 45000,
       whatsappConsent: true,
@@ -36,19 +38,21 @@ describe('students', () => {
   });
 
   it('returns field errors from the shared schema', async () => {
-    const res = await owner.post('/students', { name: '', parentPhone: '123' });
+    const res = await owner.post('/students', { firstName: '', parentPhone: '123' });
     expect(res.status).toBe(422);
-    expect(res.body.error.fields).toHaveProperty('name');
+    expect(res.body.error.fields).toHaveProperty('firstName');
     expect(res.body.error.fields).toHaveProperty('parentPhone');
   });
 
   it('imports all rows or none', async () => {
     const batch = (await owner.get('/batches')).body[1];
     const row = (n: number) => ({
-      name: `Bulk ${n}`,
+      firstName: 'Bulk',
+      surname: 'Import',
       batchId: batch.id,
       rollNo: `KC-B-${n}`,
-      guardianName: 'Parent',
+      guardianFirstName: 'Some',
+      guardianSurname: 'Parent',
       parentPhone: `91111111${String(n).padStart(2, '0')}`,
       totalFee: 30000,
       whatsappConsent: false,
@@ -167,7 +171,8 @@ describe('staff access', () => {
   it('creates a teacher with a PIN that works, and revoking access signs them out', async () => {
     const batch = (await owner.get('/batches')).body[0];
     const created = await owner.post('/staff', {
-      name: 'New Teacher',
+      firstName: 'New',
+      surname: 'Teacher',
       mobile: '9000011111',
       role: 'Teacher',
       subject: 'Biology',

@@ -126,6 +126,7 @@ export function FeesPage() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            maxLength={50}
             placeholder="Search student, roll no or phone"
             className="pl-9"
           />

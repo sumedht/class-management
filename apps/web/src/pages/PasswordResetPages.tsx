@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { newPasswordSchema } from '@kc/shared';
+import { TEXT_MAX, newPasswordSchema } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { session } from '../auth/session';
 import { Button, Field, Input } from '../components/ui';
@@ -66,6 +66,7 @@ export function ForgotPasswordPage() {
         <Field label="Owner username" htmlFor="username">
           <Input
             id="username"
+            limit={TEXT_MAX.username}
             autoComplete="username"
             autoFocus
             value={username}
@@ -138,6 +139,7 @@ export function ResetPasswordPage() {
         <Field label="New password" htmlFor="password" hint="At least 8 characters">
           <Input
             id="password"
+            limit={TEXT_MAX.password}
             type={show ? 'text' : 'password'}
             autoComplete="new-password"
             autoFocus
@@ -148,6 +150,7 @@ export function ResetPasswordPage() {
         <Field label="Type it again" htmlFor="again" error={problem ?? undefined}>
           <Input
             id="again"
+            limit={TEXT_MAX.password}
             type={show ? 'text' : 'password'}
             autoComplete="new-password"
             value={again}

@@ -1,10 +1,19 @@
 import { useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { FileText, IndianRupee } from 'lucide-react';
-import { PAYMENT_MODES, type PaymentInput, formatINR, paymentSchema, rupees } from '@kc/shared';
+import {
+  TEXT_MAX,
+  FEE_DIGITS,
+  PAYMENT_MODES,
+  type PaymentInput,
+  formatINR,
+  paymentSchema,
+  rupees,
+} from '@kc/shared';
+import { DateInput } from '../../components/DateInput';
 import { api } from '../../api/client';
 import {
   Button,
@@ -128,7 +137,7 @@ export function RecordPaymentModal({
               <IndianRupee className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
               <Input
                 id="amount"
-                inputMode="numeric"
+                money={FEE_DIGITS}
                 autoComplete="off"
                 autoFocus
                 className="num pl-9"
@@ -143,7 +152,11 @@ export function RecordPaymentModal({
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setValue('mode', m, { shouldValidate: !!errors.reference })}
+                  onClick={() => {
+                    // A cheque number is digits only, so nothing typed for another mode is kept.
+                    if ((m === 'Cheque') !== (mode === 'Cheque')) setValue('reference', '');
+                    setValue('mode', m, { shouldValidate: !!errors.reference });
+                  }}
                   className={cx(
                     'h-9 rounded-full border px-4 text-sm',
                     mode === m ? 'border-brand bg-brand text-white' : 'border-line-2',
@@ -156,12 +169,18 @@ export function RecordPaymentModal({
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Payment date" htmlFor="date" error={errors.date?.message}>
-              <Input
-                id="date"
-                type="date"
-                max={new Date().toLocaleDateString('en-CA')}
-                invalid={!!errors.date}
-                {...register('date')}
+              <Controller
+                control={control}
+                name="date"
+                render={({ field }) => (
+                  <DateInput
+                    id="date"
+                    max={new Date().toLocaleDateString('en-CA')}
+                    invalid={!!errors.date}
+                    value={field.value}
+                    onChange={field.onChange}
+                  />
+                )}
               />
             </Field>
             <Field
@@ -177,6 +196,8 @@ export function RecordPaymentModal({
             >
               <Input
                 id="reference"
+                key={mode === 'Cheque' ? 'cheque' : 'reference'}
+                {...(mode === 'Cheque' ? { digits: 6 } : { limit: TEXT_MAX.reference })}
                 className="num"
                 invalid={!!errors.reference}
                 {...register('reference')}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Ban, Download, MessageCircle, Printer, ReceiptText, Search } from 'lucide-react';
-import { type Receipt, formatINR } from '@kc/shared';
+import { TEXT_MAX, voidReason, type Receipt, formatINR } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import { type SavedFile, downloadReceiptPdf, warmUpFiles } from '../../lib/files';
@@ -44,6 +44,7 @@ export function ReceiptsPage() {
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
+              maxLength={50}
               placeholder="Search receipt, student or roll no"
               className="pl-9"
             />
@@ -274,11 +275,11 @@ function VoidModal({ r, onClose }: { r: Receipt; onClose: () => void }) {
             variant="danger"
             className="flex-1"
             loading={m.isPending}
-            onClick={() =>
-              reason.trim().length < 3
-                ? setErr('Give a reason (at least 3 characters)')
-                : m.mutate()
-            }
+            onClick={() => {
+              const v = voidReason.safeParse(reason);
+              if (v.success) m.mutate();
+              else setErr(v.error.issues[0]!.message);
+            }}
           >
             Void receipt
           </Button>
@@ -292,6 +293,7 @@ function VoidModal({ r, onClose }: { r: Receipt; onClose: () => void }) {
       <Field label="Reason *" htmlFor="reason" error={err ?? undefined}>
         <Input
           id="reason"
+          limit={TEXT_MAX.reason}
           value={reason}
           invalid={!!err}
           onChange={(e) => setReason(e.target.value)}

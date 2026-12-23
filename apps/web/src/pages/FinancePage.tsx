@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Plus, TrendingUp, Users, Wallet } from 'lucide-react';
 import {
+  TEXT_MAX,
+  EXPENSE_DIGITS,
   EXPENSE_CATEGORIES,
   type Expense,
   type ExpenseInput,
@@ -14,6 +16,7 @@ import {
 } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
+import { DateInput } from '../components/DateInput';
 import {
   Badge,
   Button,
@@ -200,6 +203,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
   const {
     register,
     handleSubmit,
+    control,
     setError,
     watch,
     setValue,
@@ -253,6 +257,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
           <Field label="Description *" htmlFor="description" error={errors.description?.message}>
             <Input
               id="description"
+              limit={TEXT_MAX.description}
               placeholder="Electricity bill"
               invalid={!!errors.description}
               {...register('description')}
@@ -269,7 +274,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
         <Field label="Amount (₹) *" htmlFor="amount" error={errors.amount?.message}>
           <Input
             id="amount"
-            inputMode="numeric"
+            money={EXPENSE_DIGITS}
             className="num"
             invalid={!!errors.amount}
             {...register('amount')}
@@ -289,12 +294,18 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
           htmlFor="date"
           error={errors.date?.message}
         >
-          <Input
-            id="date"
-            type="date"
-            max={new Date().toLocaleDateString('en-CA')}
-            invalid={!!errors.date}
-            {...register('date')}
+          <Controller
+            control={control}
+            name="date"
+            render={({ field }) => (
+              <DateInput
+                id="date"
+                max={new Date().toLocaleDateString('en-CA')}
+                invalid={!!errors.date}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
           />
         </Field>
         {!unpaid && (
@@ -363,13 +374,7 @@ function MarkPaidModal({ entry, onClose }: { entry: Expense; onClose: () => void
     >
       <div className="grid grid-cols-2 gap-3">
         <Field label="Paid on" htmlFor="paid-on">
-          <Input
-            id="paid-on"
-            type="date"
-            max={today}
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <DateInput id="paid-on" max={today} value={date} onChange={setDate} />
         </Field>
         <Field label="Paid by" htmlFor="paid-mode">
           <Select

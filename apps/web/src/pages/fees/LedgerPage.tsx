@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { type Installment, formatINR, rupees } from '@kc/shared';
+import { FEE_DIGITS, planLimitError, type Installment, formatINR, rupees } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { DateInput } from '../../components/DateInput';
 import {
   Badge,
   Button,
@@ -198,7 +199,10 @@ function PlanEditor({
         ? 'Fix the highlighted rows'
         : total < paid
           ? `The plan totals less than the ${formatINR(paid)} already paid`
-          : null;
+          : planLimitError(
+              rows.map(amountOf),
+              installments.map((i) => i.amount),
+            );
 
   const set = (key: number, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -265,18 +269,17 @@ function PlanEditor({
             >
               <span className="num w-7 font-semibold text-muted">#{n + 1}</span>
               <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
-                <Input
-                  type="date"
+                <DateInput
                   aria-label={`Installment ${n + 1} due date`}
                   value={r.dueDate}
                   invalid={!r.dueDate}
-                  onChange={(e) => set(r.key, { dueDate: e.target.value })}
+                  onChange={(v) => set(r.key, { dueDate: v })}
                 />
               </div>
               <div className="relative order-last ml-9 w-full sm:order-none sm:ml-0 sm:w-auto sm:flex-1">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">₹</span>
                 <Input
-                  inputMode="numeric"
+                  money={FEE_DIGITS}
                   aria-label={`Installment ${n + 1} amount`}
                   value={r.amount}
                   invalid={!!err && !!r.dueDate}

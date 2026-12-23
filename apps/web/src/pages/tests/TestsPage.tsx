@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, Plus } from 'lucide-react';
-import { type TestInput, testSchema } from '@kc/shared';
+import { TEXT_MAX, type TestInput, testSchema } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { DateInput } from '../../components/DateInput';
 import {
   Badge,
   Button,
@@ -95,6 +96,7 @@ function CreateTestModal({ onClose }: { onClose: () => void }) {
   const {
     register,
     handleSubmit,
+    control,
     setError,
     formState: { errors },
   } = useForm<TestInput>({
@@ -142,6 +144,7 @@ function CreateTestModal({ onClose }: { onClose: () => void }) {
           <Field label="Test name *" htmlFor="name" error={errors.name?.message}>
             <Input
               id="name"
+              limit={TEXT_MAX.test}
               placeholder="Unit Test 5 · Thermodynamics"
               invalid={!!errors.name}
               {...register('name')}
@@ -149,7 +152,12 @@ function CreateTestModal({ onClose }: { onClose: () => void }) {
           </Field>
         </div>
         <Field label="Subject *" htmlFor="subject" error={errors.subject?.message}>
-          <Input id="subject" invalid={!!errors.subject} {...register('subject')} />
+          <Input
+            id="subject"
+            limit={TEXT_MAX.subject}
+            invalid={!!errors.subject}
+            {...register('subject')}
+          />
         </Field>
         <Field label="Batch *" htmlFor="batchId" error={errors.batchId?.message}>
           <Select id="batchId" invalid={!!errors.batchId} {...register('batchId')}>
@@ -162,16 +170,21 @@ function CreateTestModal({ onClose }: { onClose: () => void }) {
           </Select>
         </Field>
         <Field label="Date *" htmlFor="date" error={errors.date?.message}>
-          <Input id="date" type="date" invalid={!!errors.date} {...register('date')} />
+          <Controller
+            control={control}
+            name="date"
+            render={({ field }) => (
+              <DateInput
+                id="date"
+                invalid={!!errors.date}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
+          />
         </Field>
         <Field label="Max marks *" htmlFor="maxMarks" error={errors.maxMarks?.message}>
-          <Input
-            id="maxMarks"
-            type="number"
-            inputMode="numeric"
-            invalid={!!errors.maxMarks}
-            {...register('maxMarks')}
-          />
+          <Input id="maxMarks" digits={4} invalid={!!errors.maxMarks} {...register('maxMarks')} />
         </Field>
         {formError && (
           <div role="alert" className="col-span-2 rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad">

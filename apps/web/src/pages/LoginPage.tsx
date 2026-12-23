@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Download, Eye, EyeOff, X } from 'lucide-react';
-import { type LoginInput, loginSchema } from '@kc/shared';
+import { TEXT_MAX, indianMobile, type LoginInput, loginSchema } from '@kc/shared';
 import { ApiError, DEMO_MODE, api } from '../api/client';
 import { Button, Field, Input, Segmented } from '../components/ui';
 
@@ -31,6 +31,9 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    reset,
+    getValues,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -39,6 +42,13 @@ export function LoginPage() {
 
   const onSubmit = async (v: LoginInput) => {
     setFormError(null);
+    if (as === 'teacher') {
+      const mobile = indianMobile.safeParse(v.username);
+      if (!mobile.success)
+        return setError('username', { message: mobile.error.issues[0]!.message });
+      if (!/^\d{4}$/.test(v.password))
+        return setError('password', { message: 'The PIN is 4 digits' });
+    }
     try {
       const user = await api.auth.login(v, as);
       const home = user.role === 'owner' ? '/' : user.role === 'teacher' ? '/batches' : '/parent';
@@ -75,6 +85,7 @@ export function LoginPage() {
               value={as}
               onChange={(v) => {
                 setAs(v);
+                reset({ username: '', password: '', keepSignedIn: getValues('keepSignedIn') });
                 setFormError(null);
               }}
               items={[
@@ -103,6 +114,8 @@ export function LoginPage() {
           <Field label={l.user} htmlFor="username" error={errors.username?.message}>
             <Input
               id="username"
+              key={as}
+              {...(as === 'teacher' ? { digits: 10 } : { limit: TEXT_MAX.username })}
               autoComplete="username"
               placeholder={l.userPh}
               invalid={!!errors.username}
@@ -113,6 +126,8 @@ export function LoginPage() {
             <div className="relative">
               <Input
                 id="password"
+                key={as}
+                {...(as === 'teacher' ? { digits: 4 } : { limit: TEXT_MAX.password })}
                 type={show ? 'text' : 'password'}
                 autoComplete="current-password"
                 inputMode={as === 'owner' ? undefined : 'numeric'}

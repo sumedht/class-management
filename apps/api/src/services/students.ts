@@ -1,4 +1,5 @@
 import {
+  fullName,
   studentSchema,
   studentUpdateSchema,
   type Batch,
@@ -92,7 +93,11 @@ type ValidStudent = ReturnType<typeof studentSchema.parse>;
 async function insertStudent(tx: DbOrTx, data: ValidStudent) {
   const [guardian] = await tx
     .insert(guardians)
-    .values({ fullName: data.guardianName, phone: data.parentPhone })
+    .values({
+      fullName: fullName(data.guardianFirstName, data.guardianSurname),
+      surname: data.guardianSurname,
+      phone: data.parentPhone,
+    })
     // A parent with a second child here is the same guardian: reuse the row.
     .onConflictDoUpdate({ target: guardians.phone, set: { updatedAt: sql`now()` } })
     .returning({ id: guardians.id });
@@ -100,7 +105,8 @@ async function insertStudent(tx: DbOrTx, data: ValidStudent) {
     .insert(students)
     .values({
       rollNo: data.rollNo,
-      fullName: data.name,
+      fullName: fullName(data.firstName, data.surname),
+      surname: data.surname,
       batchId: data.batchId,
       joinedOn: today(),
       whatsappConsent: data.whatsappConsent,
@@ -201,7 +207,12 @@ export async function importStudents(db: DbOrTx, actor: Actor | null, rows: unkn
  * Finds or makes the parent record for a corrected name and phone.
  * The phone number identifies a parent: a parent with two children here is one record.
  */
-async function moveGuardian(tx: DbOrTx, studentId: string, fullName: string, phone: string) {
+async function moveGuardian(
+  tx: DbOrTx,
+  studentId: string,
+  name: { fullName: string; surname: string },
+  phone: string,
+) {
   const links = await tx
     .select({ guardianId: studentGuardians.guardianId, phone: guardians.phone })
     .from(studentGuardians)
@@ -209,14 +220,14 @@ async function moveGuardian(tx: DbOrTx, studentId: string, fullName: string, pho
     .where(and(eq(studentGuardians.studentId, studentId), eq(studentGuardians.isPrimary, true)));
   const current = links[0];
   if (current?.phone === phone) {
-    await tx.update(guardians).set({ fullName }).where(eq(guardians.id, current.guardianId));
+    await tx.update(guardians).set(name).where(eq(guardians.id, current.guardianId));
     return;
   }
   // A new number: link this student only, so a brother or sister keeps their own contact.
   const [g] = await tx
     .insert(guardians)
-    .values({ fullName, phone })
-    .onConflictDoUpdate({ target: guardians.phone, set: { fullName, updatedAt: sql`now()` } })
+    .values({ ...name, phone })
+    .onConflictDoUpdate({ target: guardians.phone, set: { ...name, updatedAt: sql`now()` } })
     .returning({ id: guardians.id });
   await tx.delete(studentGuardians).where(eq(studentGuardians.studentId, studentId));
   await tx.insert(studentGuardians).values({ studentId, guardianId: g!.id });
@@ -232,10 +243,10 @@ export async function updateStudent(
   input: StudentUpdateInput,
 ): Promise<StudentForOwner> {
   const a = requireOwner(actor);
-  const data = parse(studentUpdateSchema, input);
   const id = await db.transaction(async (tx) => {
     const s = await lockStudent(tx, idOrRoll);
     const before = await oneStudent(tx, s.id);
+    const data = parse(studentUpdateSchema(before), input);
     if (data.batchId !== s.batchId) await assertBatch(tx, data.batchId);
     if (
       data.rollNo.toLowerCase() !== s.rollNo.toLowerCase() &&
@@ -244,9 +255,22 @@ export async function updateStudent(
       throw invalid({ rollNo: 'This roll number is already used' });
     await tx
       .update(students)
-      .set({ fullName: data.name, rollNo: data.rollNo, batchId: data.batchId })
+      .set({
+        fullName: fullName(data.firstName, data.surname),
+        surname: data.surname,
+        rollNo: data.rollNo,
+        batchId: data.batchId,
+      })
       .where(eq(students.id, s.id));
-    await moveGuardian(tx, s.id, data.guardianName, data.parentPhone);
+    await moveGuardian(
+      tx,
+      s.id,
+      {
+        fullName: fullName(data.guardianFirstName, data.guardianSurname),
+        surname: data.guardianSurname,
+      },
+      data.parentPhone,
+    );
     const pick = ({ name, rollNo, batchName, guardianName, parentPhone }: StudentForOwner) => ({
       name,
       rollNo,

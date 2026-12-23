@@ -123,12 +123,14 @@ export async function loadStudents(db: DbOrTx, where: SQL[] = []): Promise<Stude
     .select({
       id: students.id,
       name: students.fullName,
+      surname: students.surname,
       rollNo: students.rollNo,
       batchId: students.batchId,
       batchName: batches.name,
       status: students.status,
       whatsappConsent: students.whatsappConsent,
       guardianName: guardians.fullName,
+      guardianSurname: guardians.surname,
       parentPhone: guardians.phone,
     })
     .from(students)
@@ -148,12 +150,14 @@ export async function loadStudents(db: DbOrTx, where: SQL[] = []): Promise<Stude
     return {
       id: r.id,
       name: r.name,
+      surname: r.surname,
       rollNo: r.rollNo,
       batchId: r.batchId,
       batchName: r.batchName,
       attendancePct: pct.get(r.id) ?? 100,
       status: r.status === 'active' ? 'active' : 'left',
       guardianName: r.guardianName ?? '',
+      guardianSurname: r.guardianSurname ?? '',
       parentPhone: r.parentPhone ?? '',
       totalFee: toRupees(own.reduce((a, i) => a + i.amountPaise, 0)),
       paid: toRupees(own.reduce((a, i) => a + i.paidPaise, 0)),

@@ -101,17 +101,26 @@ export async function newStudent(
 ) {
   const id = next();
   const r = await owner.post('/students', {
-    name: `Student ${id}`,
+    // Names have letters only, so the counter becomes letters.
+    firstName: 'Student',
+    surname: id.replace(/\d/g, (d) => 'ghijklmnop'[Number(d)]!),
     batchId,
     rollNo: `R-${id}`,
-    guardianName: 'Some Parent',
+    guardianFirstName: 'Some',
+    guardianSurname: 'Parent',
     parentPhone: `9${String(Date.now() + n).slice(-9)}`,
     totalFee: 30000,
     whatsappConsent: false,
     ...over,
   });
   if (r.status !== 200) throw new Error(r.raw.body);
-  return r.body as { id: string; name: string; rollNo: string; parentPhone: string };
+  return r.body as {
+    id: string;
+    name: string;
+    surname: string;
+    rollNo: string;
+    parentPhone: string;
+  };
 }
 
 export const payment = (amount: unknown, over: Record<string, unknown> = {}) => ({

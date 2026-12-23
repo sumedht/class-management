@@ -24,7 +24,8 @@ import { ApiError, api } from '../api/client';
 import { type SavedFile, downloadReport, warmUpFiles } from '../lib/files';
 import { type Range, rangeDates } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
-import { Badge, Button, Card, Chip, Field, Input, Select, useToast } from '../components/ui';
+import { DateInput } from '../components/DateInput';
+import { Badge, Button, Card, Chip, Field, Select, useToast } from '../components/ui';
 
 type Done = {
   key: ReportKey;
@@ -85,19 +86,17 @@ export function ReportsPage() {
         <div className="grid gap-3 md:grid-cols-[auto_auto_1fr] md:items-end">
           <Field label="Date range" error={rangeError ?? undefined}>
             <div className="flex items-center gap-2">
-              <Input
-                type="date"
+              <DateInput
                 value={from}
                 invalid={!!rangeError}
-                onChange={(e) => setDates([e.target.value, to])}
+                onChange={(v) => setDates([v, to])}
                 aria-label="From"
               />
               <span className="text-muted">–</span>
-              <Input
-                type="date"
+              <DateInput
                 value={to}
                 invalid={!!rangeError}
-                onChange={(e) => setDates([from, e.target.value])}
+                onChange={(v) => setDates([from, v])}
                 aria-label="To"
               />
             </div>
