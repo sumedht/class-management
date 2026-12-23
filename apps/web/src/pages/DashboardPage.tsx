@@ -85,7 +85,27 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+      <BuiltBy />
     </Page>
+  );
+}
+
+function BuiltBy() {
+  return (
+    <footer className="mt-12 flex items-center justify-center gap-4 pb-2 text-sm text-muted">
+      <span aria-hidden className="h-px w-10 bg-linear-to-r from-transparent to-line-2 sm:w-24" />
+      <span>
+        Built with{' '}
+        <span role="img" aria-label="love" className="text-[10px] text-bad">
+          ❤
+        </span>{' '}
+        by{' '}
+        <span className="bg-linear-to-r from-brand to-accent bg-clip-text font-display text-base font-bold text-transparent">
+          Sumedh
+        </span>
+      </span>
+      <span aria-hidden className="h-px w-10 bg-linear-to-l from-transparent to-line-2 sm:w-24" />
+    </footer>
   );
 }
 
