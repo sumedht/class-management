@@ -1,5 +1,5 @@
-# Local development database. Production uses a managed PostgreSQL 17 (for example Supabase)
-# and only needs a different DATABASE_URL.
+# Local development database. Production has its own stack in deploy/docker-compose.yml,
+# with the same PostgreSQL major version.
 services:
   db:
     image: postgres:17-alpine
