@@ -11,7 +11,7 @@ export type Role = (typeof ROLES)[number];
 /* Shared field rules                                                  */
 /* ------------------------------------------------------------------ */
 
-/** Indian mobile: 10 digits starting 6-9. Accepts optional +91 / spaces in input. */
+/** Indian mobile: exactly 10 digits. Accepts optional +91 / spaces in input. */
 /** Longest name, and longest surname, of a person (student, parent, staff). */
 export const NAME_MAX = 20;
 /** Fees, installments and payments: at most 6 digits, ₹9,99,999. */
@@ -37,12 +37,7 @@ export const indianMobile = z
   .string()
   .trim()
   .transform((v) => v.replace(/[\s-]/g, '').replace(/^\+?91(?=\d{10}$)/, ''))
-  .pipe(
-    z
-      .string()
-      .regex(/^\d{10}$/, 'Mobile number must be exactly 10 digits')
-      .regex(/^[6-9]/, 'Mobile number must start with 6, 7, 8 or 9'),
-  );
+  .pipe(z.string().regex(/^\d{10}$/, 'Mobile number must be exactly 10 digits'));
 
 /**
  * Whole rupees. Accepts a number, or text the way people type or copy it from Excel:

@@ -51,8 +51,10 @@ describe('name and surname', () => {
 
 describe('phone and amounts', () => {
   it('takes exactly 10 digits', () => {
-    expect(ok(indianMobile, '9822012345')).toBe(true);
-    for (const v of ['982201234', '98220123456', '98220abcde', '', '1822012345'])
+    // Any first digit is fine: the owner asked for no other check.
+    for (const v of ['9822012345', '1822012345', '0253123456'])
+      expect(ok(indianMobile, v)).toBe(true);
+    for (const v of ['982201234', '98220123456', '98220abcde', ''])
       expect(ok(indianMobile, v)).toBe(false);
   });
   it('takes fees up to 6 digits', () => {

@@ -155,7 +155,7 @@ server only, and sends a test email.
 
 ## Error handling in the UI
 
-- Forms validate with the shared Zod schemas (e.g. Indian mobile = 10 digits starting 6–9) and show
+- Forms validate with the shared Zod schemas (e.g. Indian mobile = exactly 10 digits) and show
   server field errors under the right input.
 - Logged-out users are sent to login and returned to the page they asked for; a 401 from any call does the same.
 - Teachers opening an owner-only URL get a "no access" page; the API also withholds fee and parent-phone fields from teachers.
