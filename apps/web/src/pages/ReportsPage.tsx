@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   BookOpen,
@@ -13,28 +13,26 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import {
-  REPORTS,
-  REPORT_KEYS,
-  type ReportFormat,
-  type ReportKey,
-  type ReportTable,
-} from '@kc/shared';
+import { REPORTS, REPORT_KEYS, type ReportFormat, type ReportKey } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { type SavedFile, downloadReport, warmUpFiles } from '../lib/files';
 import { type Range, rangeDates } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
+import { Pager, usePaged } from '../components/Paging';
 import { DateInput } from '../components/DateInput';
-import { Badge, Button, Card, Chip, Field, Select, useToast } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  Chip,
+  ErrorState,
+  Field,
+  ListSkeleton,
+  Select,
+  useToast,
+} from '../components/ui';
 
-type Done = {
-  key: ReportKey;
-  format: ReportFormat;
-  at: string;
-  rows: number;
-  table: ReportTable;
-  file: SavedFile;
-};
+type Export = { key: ReportKey; format: ReportFormat; from: string; to: string; batchId?: string };
 
 const ICONS: Record<ReportKey, ReactNode> = {
   fees: <Wallet className="size-5" />,
@@ -53,23 +51,25 @@ export function ReportsPage() {
   const [range, setRange] = useState<Range>('month');
   const [[from, to], setDates] = useState(rangeDates('month'));
   const [batchId, setBatchId] = useState('');
-  const [recent, setRecent] = useState<Done[]>([]);
+  const qc = useQueryClient();
+  const [recent, setPage] = usePaged(['exports'], api.reports.exports, {
+    // The Fees and Attendance screens export too.
+    staleTime: 0,
+  });
+  /** The file just made, as a link: Safari may skip a download that starts by itself. */
+  const [file, setFile] = useState<SavedFile | null>(null);
   const rangeError = from > to ? 'Start date must be before end date' : null;
   useEffect(warmUpFiles, []);
 
   const exp = useMutation({
-    mutationFn: async ({ key, format }: { key: ReportKey; format: ReportFormat }) => {
-      const table = await api.reports.get(key, {
-        from,
-        to,
-        format,
-        batchId: batchId || undefined,
-      });
-      const file = await downloadReport(table, format);
-      return { key, format, at: new Date().toISOString(), rows: table.rows.length, table, file };
+    mutationFn: async ({ key, ...query }: Export) => {
+      const table = await api.reports.get(key, query);
+      return { rows: table.rows.length, file: await downloadReport(table, query.format) };
     },
     onSuccess: (r) => {
-      setRecent((x) => [r, ...x].slice(0, 6));
+      setFile(r.file);
+      setPage(1);
+      qc.invalidateQueries({ queryKey: ['exports'] });
       toast(`Saved ${r.file.name}`, {
         sub: `In your Downloads folder${r.rows ? '' : ' (nothing in this range)'}. Not there? Use Download under Recent exports.`,
       });
@@ -79,6 +79,9 @@ export function ReportsPage() {
         tone: 'bad',
       }),
   });
+
+  const run = (key: ReportKey, format: ReportFormat) =>
+    exp.mutate({ key, format, from, to, batchId: batchId || undefined });
 
   return (
     <Page title="Export center" subtitle="Pick a report, set the range, download as Excel or PDF">
@@ -152,7 +155,7 @@ export function ReportsPage() {
                   variant="secondary"
                   disabled={!!rangeError || exp.isPending}
                   loading={busy && exp.variables?.format === 'Excel'}
-                  onClick={() => exp.mutate({ key, format: 'Excel' })}
+                  onClick={() => run(key, 'Excel')}
                 >
                   <FileSpreadsheet className="size-4" /> Excel
                 </Button>
@@ -162,7 +165,7 @@ export function ReportsPage() {
                     variant="secondary"
                     disabled={!!rangeError || exp.isPending}
                     loading={busy && exp.variables?.format === 'PDF'}
-                    onClick={() => exp.mutate({ key, format: 'PDF' })}
+                    onClick={() => run(key, 'PDF')}
                   >
                     <FileText className="size-4" /> PDF
                   </Button>
@@ -174,41 +177,63 @@ export function ReportsPage() {
       </div>
 
       <Card className="mt-5">
-        <div className="border-b border-line p-4 font-semibold">Recent exports</div>
-        {recent.length === 0 && !exp.isPending ? (
-          <p className="p-4 text-sm text-muted">Nothing exported in this session yet.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4">
+          <span className="font-semibold">Recent exports</span>
+          {file && (
+            <a
+              href={file.url}
+              download={file.name}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-brand"
+            >
+              <Download className="size-4" /> Download {file.name}
+            </a>
+          )}
+        </div>
+        {recent.isPending ? (
+          <ListSkeleton rows={3} />
+        ) : recent.isError ? (
+          <ErrorState error={recent.error} onRetry={() => recent.refetch()} />
+        ) : recent.data.total === 0 ? (
+          <p className="p-4 text-sm text-muted">Nothing exported yet.</p>
         ) : (
           <ul className="divide-y divide-line">
-            {exp.isPending && (
-              <li className="flex items-center gap-3 p-3 text-sm">
-                <span className="flex-1">{REPORTS[exp.variables!.key].name}</span>
-                <span className="text-xs text-muted">Generating…</span>
-              </li>
-            )}
-            {recent.map((r, i) => (
-              <li key={i} className="flex items-center gap-3 p-3 text-sm">
-                <span className="flex-1">
+            {recent.data.items.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-3 p-3 text-sm">
+                <span className="min-w-40 flex-1">
                   {REPORTS[r.key].name}
-                  <span className="block text-xs text-muted">{r.table.subtitle}</span>
+                  <span className="block text-xs text-muted">{r.subtitle}</span>
                 </span>
                 <Badge tone={r.format === 'Excel' ? 'ok' : 'bad'}>{r.format}</Badge>
-                <span className="w-20 text-xs text-muted">
-                  {new Date(r.at).toLocaleTimeString('en-IN', {
+                <span className="text-xs text-muted">
+                  {new Date(r.at).toLocaleString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
                     hour: 'numeric',
                     minute: '2-digit',
                   })}
                 </span>
-                <a
-                  href={r.file.url}
-                  download={r.file.name}
-                  className="inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-semibold text-brand hover:bg-brand-50"
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Makes the same report again with today's records"
+                  disabled={exp.isPending}
+                  onClick={() =>
+                    exp.mutate({
+                      key: r.key,
+                      format: r.format,
+                      from: r.from,
+                      to: r.to,
+                      batchId: r.batchId,
+                    })
+                  }
                 >
-                  <Download className="size-4" /> Download
-                </a>
+                  <Download className="size-4" /> Export again
+                </Button>
               </li>
             ))}
           </ul>
         )}
+        <Pager data={recent.data} onPage={setPage} />
       </Card>
     </Page>
   );

@@ -1,5 +1,5 @@
 import type { StudentForOwner, StudentPublic } from '@kc/shared';
-import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import type { Actor } from '../lib/auth';
 import { addDays, daysBetween, today } from '../lib/dates';
@@ -118,8 +118,12 @@ export async function attendancePct(db: DbOrTx, studentIds: string[], on = today
  * Loads students with everything the owner sees. Callers that serve teachers must pass the
  * result through `forActor`, which strips fee and parent-contact fields.
  */
-export async function loadStudents(db: DbOrTx, where: SQL[] = []): Promise<StudentForOwner[]> {
-  const rows = await db
+export async function loadStudents(
+  db: DbOrTx,
+  where: SQL[] = [],
+  page?: { limit: number; offset: number },
+): Promise<StudentForOwner[]> {
+  const query = db
     .select({
       id: students.id,
       name: students.fullName,
@@ -140,8 +144,14 @@ export async function loadStudents(db: DbOrTx, where: SQL[] = []): Promise<Stude
       and(eq(studentGuardians.studentId, students.id), eq(studentGuardians.isPrimary, true)),
     )
     .leftJoin(guardians, eq(guardians.id, studentGuardians.guardianId))
-    .where(and(isNull(students.deletedAt), ...where))
-    .orderBy(batches.name, students.rollNo);
+    .where(and(isNull(students.deletedAt), ...where));
+  // Screens show one page, newest student first. Everything else gets all rows by roll number.
+  const rows = page
+    ? await query
+        .orderBy(desc(students.createdAt), desc(students.id))
+        .limit(page.limit)
+        .offset(page.offset)
+    : await query.orderBy(batches.name, students.rollNo);
 
   const ids = rows.map((r) => r.id);
   const [insts, pct] = await Promise.all([installmentsFor(db, ids), attendancePct(db, ids)]);
@@ -165,6 +175,34 @@ export async function loadStudents(db: DbOrTx, where: SQL[] = []): Promise<Stude
       whatsappConsent: r.whatsappConsent,
     };
   });
+}
+
+/** Name or roll number contains the text; for the owner also a parent's phone number. */
+export const studentSearch = (like: string, withPhone: boolean) =>
+  withPhone
+    ? sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like} or exists (
+        select 1 from student_guardians sg join guardians g on g.id = sg.guardian_id
+        where sg.student_id = ${students.id} and g.phone like ${like}))`
+    : sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like})`;
+
+/**
+ * The same rules as `feeStatusOf` and `attendancePct`, as SQL conditions on `students`, so the
+ * database can filter and count without loading every student.
+ */
+export function studentConditions(on = today()) {
+  const unpaid = (when: SQL) => sql`exists (select 1 from fee_installments i
+    where i.student_id = ${students.id} and i.deleted_at is null
+      and i.paid_paise < i.amount_paise and ${when})`;
+  const overdue = unpaid(sql`i.due_date < ${on}`);
+  return {
+    overdue,
+    soon: sql`(not ${overdue} and ${unpaid(sql`i.due_date between ${on} and ${addDays(on, 7)}`)})`,
+    low: sql`(select round(100.0 * count(*) filter (where m.status <> 'absent') / nullif(count(*), 0))
+      from attendance_marks m join attendance_sessions x on x.id = m.session_id
+      where m.student_id = ${students.id}
+        and x.class_date between ${addDays(on, -ATTENDANCE_WINDOW_DAYS + 1)} and ${on}
+      ) < ${LOW_ATTENDANCE_PCT}`,
+  };
 }
 
 /** What a teacher is allowed to see of a student. */

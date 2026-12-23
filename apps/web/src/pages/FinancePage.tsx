@@ -8,6 +8,7 @@ import {
   EXPENSE_DIGITS,
   EXPENSE_CATEGORIES,
   type Expense,
+  type ExpenseFilter,
   type ExpenseInput,
   PAYMENT_MODES,
   type PaymentMode,
@@ -16,6 +17,7 @@ import {
 } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
+import { Pager, usePaged } from '../components/Paging';
 import { DateInput } from '../components/DateInput';
 import {
   Badge,
@@ -35,8 +37,11 @@ import {
 } from '../components/ui';
 
 export function FinancePage() {
-  const q = useQuery({ queryKey: ['finance'], queryFn: api.finance.month });
-  const [filter, setFilter] = useState<'all' | 'salary' | 'expense'>('all');
+  const q = useQuery({ queryKey: ['finance', 'month'], queryFn: api.finance.month });
+  const [filter, setFilter] = useState<'all' | ExpenseFilter>('all');
+  const [entries, setPage] = usePaged(['finance', 'entries', filter], (page) =>
+    api.finance.entries({ filter: filter === 'all' ? undefined : filter, page }),
+  );
   const [adding, setAdding] = useState(false);
   const [paying, setPaying] = useState<Expense | null>(null);
   const month = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -147,56 +152,57 @@ export function FinancePage() {
                   ]}
                 />
               </div>
-              {(() => {
-                const rows = q.data.entries.filter(
-                  (e) => filter === 'all' || (filter === 'salary') === (e.category === 'Salary'),
-                );
-                if (rows.length === 0) return <EmptyState title="No entries this month" />;
-                return (
-                  <ul className="divide-y divide-line">
-                    {rows.map((e) => (
-                      <li key={e.id} className="flex items-center gap-3 p-3 text-sm">
-                        <span className="num w-14 text-xs text-muted">
-                          {e.paid && e.date
-                            ? new Date(e.date).toLocaleDateString('en-IN', {
-                                day: 'numeric',
-                                month: 'short',
-                              })
-                            : '–'}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate">{e.description}</div>
-                          <div className="text-xs text-muted">
-                            {e.category} · {e.paid ? e.mode : '—'}
-                          </div>
+              {entries.isPending ? (
+                <ListSkeleton />
+              ) : entries.isError ? (
+                <ErrorState error={entries.error} onRetry={() => entries.refetch()} />
+              ) : entries.data.total === 0 ? (
+                <EmptyState title="No entries this month" />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {entries.data.items.map((e) => (
+                    <li key={e.id} className="flex items-center gap-3 p-3 text-sm">
+                      <span className="num w-14 text-xs text-muted">
+                        {e.paid && e.date
+                          ? new Date(e.date).toLocaleDateString('en-IN', {
+                              day: 'numeric',
+                              month: 'short',
+                            })
+                          : '–'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate">{e.description}</div>
+                        <div className="text-xs text-muted">
+                          {e.category} · {e.paid ? e.mode : '—'}
                         </div>
-                        <span className="num">{formatINR(e.amount)}</span>
-                        {e.paid ? (
-                          <Badge tone="ok">Paid</Badge>
-                        ) : (
-                          <>
-                            <Badge tone="warn">Unpaid</Badge>
-                            <Button size="sm" variant="secondary" onClick={() => setPaying(e)}>
-                              Mark paid
-                            </Button>
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                );
-              })()}
+                      </div>
+                      <span className="num">{formatINR(e.amount)}</span>
+                      {e.paid ? (
+                        <Badge tone="ok">Paid</Badge>
+                      ) : (
+                        <>
+                          <Badge tone="warn">Unpaid</Badge>
+                          <Button size="sm" variant="secondary" onClick={() => setPaying(e)}>
+                            Mark paid
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Pager data={entries.data} onPage={setPage} />
             </Card>
           </div>
         </>
       )}
-      {adding && <AddExpenseModal onClose={() => setAdding(false)} />}
+      {adding && <AddExpenseModal onAdded={() => setPage(1)} onClose={() => setAdding(false)} />}
       {paying && <MarkPaidModal entry={paying} onClose={() => setPaying(null)} />}
     </Page>
   );
 }
 
-function AddExpenseModal({ onClose }: { onClose: () => void }) {
+function AddExpenseModal({ onAdded, onClose }: { onAdded: () => void; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
@@ -227,6 +233,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
       toast(e.paid ? 'Expense added' : 'Added as unpaid', {
         sub: e.paid ? undefined : 'Mark it paid from the list when you pay',
       });
+      onAdded();
       onClose();
     },
     onError: (e) => setFormError(applyFieldErrors(e, setError as never)),

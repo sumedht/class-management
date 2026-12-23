@@ -5,6 +5,7 @@ import { REMINDERS_ENABLED, formatINR, hasFeeFields } from '@kc/shared';
 import { api } from '../../api/client';
 import { useSession } from '../../auth/useSession';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import { Avatar, Badge, Button, Card, ErrorState, ListSkeleton } from '../../components/ui';
 
 export function StudentProfilePage() {
@@ -14,7 +15,9 @@ export function StudentProfilePage() {
     queryKey: ['student', studentId],
     queryFn: () => api.students.get(studentId),
   });
-  const tests = useQuery({ queryKey: ['tests'], queryFn: api.tests.list });
+  const [tests, setPage] = usePaged(['tests', 'student', studentId], (page) =>
+    api.students.tests(studentId, page),
+  );
   const back = user?.role === 'owner' ? '/students' : '/batches';
 
   if (student.isPending)
@@ -35,9 +38,6 @@ export function StudentProfilePage() {
     );
 
   const s = student.data;
-  const results = (tests.data ?? [])
-    .map((t) => ({ t, row: t.rows.find((r) => r.studentId === s.id) }))
-    .filter((x) => x.row);
 
   return (
     <Page
@@ -140,11 +140,15 @@ export function StudentProfilePage() {
 
         <Card className="md:col-span-2">
           <div className="border-b border-line p-4 font-semibold">Test results</div>
-          {results.length === 0 ? (
+          {tests.isPending ? (
+            <ListSkeleton rows={3} />
+          ) : tests.isError ? (
+            <ErrorState error={tests.error} onRetry={() => tests.refetch()} />
+          ) : tests.data.total === 0 ? (
             <p className="p-4 text-sm text-muted">No tests yet.</p>
           ) : (
             <ul className="divide-y divide-line">
-              {results.map(({ t, row }) => (
+              {tests.data.items.map((t) => (
                 <li key={t.id} className="flex items-center justify-between p-4 text-sm">
                   <Link
                     to="/tests/$testId"
@@ -154,9 +158,9 @@ export function StudentProfilePage() {
                     {t.name} <span className="text-muted">· {t.subject}</span>
                   </Link>
                   <span className="num font-semibold">
-                    {row!.marks !== null
-                      ? `${row!.marks} / ${t.maxMarks}`
-                      : row!.absent
+                    {t.marks !== null
+                      ? `${t.marks} / ${t.maxMarks}`
+                      : t.absent
                         ? 'Absent'
                         : 'Not entered'}
                   </span>
@@ -164,6 +168,7 @@ export function StudentProfilePage() {
               ))}
             </ul>
           )}
+          <Pager data={tests.data} onPage={setPage} />
         </Card>
       </div>
     </Page>

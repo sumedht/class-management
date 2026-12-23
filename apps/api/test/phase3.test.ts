@@ -1,7 +1,7 @@
 /** Installment plan edits, enquiry stages, unpaid salaries and report tables. */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { addDays, today } from '../src/lib/dates';
-import { signIn, useApp } from './helpers';
+import { all, signIn, useApp } from './helpers';
 
 const ctx = useApp();
 let owner: Awaited<ReturnType<typeof signIn>>;
@@ -53,7 +53,7 @@ describe('installment plan', () => {
     expect(insts[0]!.dueDate).toBe(t);
     expect(res.body.student).toMatchObject({ totalFee: 32000, paid: 12000 });
     // The original receipt is untouched.
-    expect(res.body.receipts).toHaveLength(1);
+    expect((await owner.get(`/receipts?studentId=${id}`)).body.total).toBe(1);
   });
 
   it('can shrink the plan to fewer installments', async () => {
@@ -103,7 +103,7 @@ describe('installment plan', () => {
 
 describe('enquiry stages', () => {
   it('moves an enquiry to a new stage and follow-up date', async () => {
-    const e = (await owner.get('/enquiries')).body[0];
+    const e = (await owner.get('/enquiries')).body.items[0];
     const next = addDays(today(), 2);
     const res = await owner.patch(`/enquiries/${e.id}`, {
       stage: 'Demo class',
@@ -115,7 +115,7 @@ describe('enquiry stages', () => {
   });
 
   it('rejects an unknown stage and a missing enquiry', async () => {
-    const e = (await owner.get('/enquiries')).body[0];
+    const e = (await owner.get('/enquiries')).body.items[0];
     const bad = await owner.patch(`/enquiries/${e.id}`, { stage: 'Maybe', nextFollowUp: today() });
     expect(bad.status).toBe(422);
     expect(bad.body.error.fields.stage).toBeTruthy();
@@ -171,8 +171,8 @@ describe('unpaid salaries', () => {
       paid: false,
     });
     expect(add.status).toBe(200);
-    const m = (await owner.get('/finance/month')).body;
-    expect(m.entries.some((e: { id: string }) => e.id === add.body.id)).toBe(true);
+    const entries = await all(owner, '/finance/entries');
+    expect(entries.some((e: { id: string }) => e.id === add.body.id)).toBe(true);
   });
 });
 

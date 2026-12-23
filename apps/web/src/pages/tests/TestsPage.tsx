@@ -7,6 +7,7 @@ import { BookOpen, Plus } from 'lucide-react';
 import { TEXT_MAX, type TestInput, testSchema } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import { DateInput } from '../../components/DateInput';
 import {
   Badge,
@@ -24,7 +25,7 @@ import {
 } from '../../components/ui';
 
 export function TestsPage() {
-  const tests = useQuery({ queryKey: ['tests'], queryFn: api.tests.list });
+  const [tests, setPage] = usePaged(['tests', 'list'], api.tests.list);
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
   const [creating, setCreating] = useState(false);
   const batchName = (id: string) => batches.data?.find((b) => b.id === id)?.name ?? '';
@@ -44,7 +45,7 @@ export function TestsPage() {
           <ListSkeleton />
         ) : tests.isError ? (
           <ErrorState error={tests.error} onRetry={() => tests.refetch()} />
-        ) : tests.data.length === 0 ? (
+        ) : tests.data.total === 0 ? (
           <EmptyState
             icon={<BookOpen className="size-7" />}
             title="No tests yet"
@@ -53,7 +54,7 @@ export function TestsPage() {
           />
         ) : (
           <ul className="divide-y divide-line">
-            {tests.data.map((t) => {
+            {tests.data.items.map((t) => {
               const entered = t.rows.filter((r) => r.marks !== null || r.absent).length;
               return (
                 <li key={t.id}>
@@ -81,6 +82,7 @@ export function TestsPage() {
             })}
           </ul>
         )}
+        <Pager data={tests.data} onPage={setPage} />
       </Card>
       {creating && <CreateTestModal onClose={() => setCreating(false)} />}
     </Page>

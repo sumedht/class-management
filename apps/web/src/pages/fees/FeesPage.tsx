@@ -14,6 +14,7 @@ import {
 import { REMINDERS_ENABLED, formatINR } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import {
   Avatar,
   Badge,
@@ -43,10 +44,9 @@ export function FeesPage() {
   const [picking, setPicking] = useState(false);
   const summary = useQuery({ queryKey: ['fees', 'summary'], queryFn: api.fees.summary });
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
-  const dues = useQuery({
-    queryKey: ['fees', 'dues', tab, batchId, q],
-    queryFn: () => api.fees.dues(tab, { batchId, q }),
-  });
+  const [dues, setPage] = usePaged(['fees', 'dues', tab, batchId, q], (page) =>
+    api.fees.dues(tab, { batchId, q, page }),
+  );
   const s = summary.data;
 
   return (
@@ -148,7 +148,7 @@ export function FeesPage() {
           <ListSkeleton />
         ) : dues.isError ? (
           <ErrorState error={dues.error} onRetry={() => dues.refetch()} />
-        ) : dues.data.length === 0 ? (
+        ) : dues.data.total === 0 ? (
           <EmptyState
             title={
               q
@@ -163,7 +163,7 @@ export function FeesPage() {
           />
         ) : (
           <ul className="divide-y divide-line">
-            {dues.data.map((d, n) => (
+            {dues.data.items.map((d, n) => (
               <li
                 key={`${d.studentId}-${d.installment}-${d.dueDate}-${n}`}
                 className="flex flex-wrap items-center gap-3 p-3"
@@ -216,12 +216,13 @@ export function FeesPage() {
             ))}
           </ul>
         )}
+        <Pager data={dues.data} onPage={setPage} />
       </Card>
-      {REMINDERS_ENABLED && tab === 'overdue' && (dues.data?.length ?? 0) > 0 && (
+      {REMINDERS_ENABLED && tab === 'overdue' && (dues.data?.total ?? 0) > 0 && (
         <div className="mt-3 flex justify-end">
           <Link to="/whatsapp" search={{ kind: 'fees' }}>
             <Button variant="whatsapp">
-              <MessageCircle className="size-4" /> Send reminders to all {dues.data?.length}
+              <MessageCircle className="size-4" /> Send reminders to all {dues.data?.total}
             </Button>
           </Link>
         </div>

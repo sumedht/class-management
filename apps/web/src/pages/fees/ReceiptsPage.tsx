@@ -5,6 +5,7 @@ import { Ban, Download, MessageCircle, Printer, ReceiptText, Search } from 'luci
 import { TEXT_MAX, voidReason, type Receipt, formatINR } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import { type SavedFile, downloadReceiptPdf, warmUpFiles } from '../../lib/files';
 import { inWords } from '../../lib/inWords';
 import {
@@ -28,8 +29,10 @@ const fmt = (d: string) =>
 export function ReceiptsPage() {
   const params = useParams({ strict: false }) as { receiptNo?: string };
   const [q, setQ] = useState('');
-  const list = useQuery({ queryKey: ['receipts', q], queryFn: () => api.receipts.list(q) });
-  const selectedNo = params.receiptNo ?? list.data?.[0]?.no;
+  const [list, setPage] = usePaged(['receipts', 'list', q], (page) =>
+    api.receipts.list({ q, page }),
+  );
+  const selectedNo = params.receiptNo ?? list.data?.items[0]?.no;
 
   return (
     <Page
@@ -53,15 +56,15 @@ export function ReceiptsPage() {
             <ListSkeleton />
           ) : list.isError ? (
             <ErrorState error={list.error} onRetry={() => list.refetch()} />
-          ) : list.data.length === 0 ? (
+          ) : list.data.total === 0 ? (
             <EmptyState
               icon={<ReceiptText className="size-7" />}
               title={q ? 'No receipts match' : 'No receipts yet'}
               body={q ? undefined : 'Receipts appear here after you record a payment.'}
             />
           ) : (
-            <ul className="max-h-[70vh] divide-y divide-line overflow-y-auto">
-              {list.data.map((r) => (
+            <ul className="divide-y divide-line">
+              {list.data.items.map((r) => (
                 <li key={r.no}>
                   <Link
                     to="/receipts/$receiptNo"
@@ -90,13 +93,9 @@ export function ReceiptsPage() {
                   </Link>
                 </li>
               ))}
-              {list.data.length >= 500 && (
-                <li className="p-3 text-center text-xs text-muted">
-                  Showing the latest 500. Search to find older receipts.
-                </li>
-              )}
             </ul>
           )}
+          <Pager data={list.data} onPage={setPage} />
         </Card>
         <div className={cx(!params.receiptNo && 'hidden lg:block')}>
           {selectedNo && <ReceiptDetail no={selectedNo} />}

@@ -6,6 +6,7 @@ import {
   type DueItem,
   type FeeSummary,
   type Ledger,
+  type Paged,
   type Installment,
   type InstallmentPlanInput,
   type PaymentInput,
@@ -14,24 +15,26 @@ import {
 import {
   and,
   asc,
+  between,
   desc,
   eq,
+  gt,
   gte,
-  ilike,
   inArray,
   isNull,
+  lt,
   ne,
-  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { requireOwner, type Actor } from '../lib/auth';
-import { addMonths, daysBetween, financialYear, monthStart, today } from '../lib/dates';
+import { addDays, addMonths, daysBetween, financialYear, monthStart, today } from '../lib/dates';
 import { conflict, invalid, notFound, parse } from '../lib/errors';
+import { likeOf, paged } from '../lib/paging';
 import { modeFromDb, modeToDb, toPaise, toRupees } from '../lib/money';
-import { duesOf, installmentsFor, loadStudents, studentKey } from './common';
+import { duesOf, installmentsFor, loadStudents, studentKey, studentSearch } from './common';
 
 const { payments, paymentAllocations, feeInstallments, students, batches, receiptCounters } =
   schema;
@@ -63,6 +66,7 @@ async function receipts(
   db: DbOrTx,
   where: (SQL | undefined)[],
   limit = 20_000,
+  offset = 0,
 ): Promise<Receipt[]> {
   const rows = await db
     .select(receiptCols)
@@ -70,8 +74,9 @@ async function receipts(
     .innerJoin(students, eq(students.id, payments.studentId))
     .innerJoin(batches, eq(batches.id, paymentBatch))
     .where(and(...where))
-    .orderBy(desc(payments.paidOn), desc(payments.createdAt))
-    .limit(limit);
+    .orderBy(desc(payments.paidOn), desc(payments.createdAt), desc(payments.id))
+    .limit(limit)
+    .offset(offset);
   return rows.map((r) => ({
     no: r.no,
     studentId: r.studentId,
@@ -89,25 +94,34 @@ async function receipts(
   }));
 }
 
-/** The list shows the newest ones; search finds the rest. */
-export const RECEIPT_LIST_MAX = 500;
+/** One page of the receipts that match, newest first. */
+async function receiptPage(db: DbOrTx, where: (SQL | undefined)[], page?: string) {
+  const count = db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(payments)
+    .innerJoin(students, eq(students.id, payments.studentId))
+    .where(and(...where))
+    .then((r) => r[0]!.n);
+  return paged(page, count, (limit, offset) => receipts(db, where, limit, offset));
+}
 
-export async function listReceipts(db: DbOrTx, actor: Actor | null, q = '') {
+/** Every receipt, or one student's (`studentId`: id or roll number), voided ones included. */
+export async function listReceipts(
+  db: DbOrTx,
+  actor: Actor | null,
+  opts: { q?: string; studentId?: string; page?: string } = {},
+): Promise<Paged<Receipt>> {
   requireOwner(actor);
-  const t = q.trim();
-  const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-  return receipts(
+  const like = likeOf(opts.q);
+  return receiptPage(
     db,
     [
-      t
-        ? or(
-            ilike(payments.receiptNo, like),
-            ilike(students.fullName, like),
-            ilike(students.rollNo, like),
-          )
+      opts.studentId ? studentKey(opts.studentId) : undefined,
+      like
+        ? sql`(${payments.receiptNo} ilike ${like} or ${studentSearch(like, false)})`
         : undefined,
     ],
-    RECEIPT_LIST_MAX,
+    opts.page,
   );
 }
 
@@ -406,30 +420,14 @@ async function collectedSince(db: DbOrTx, from: string) {
   return { total: toRupees(Number(r?.total ?? 0)), count: r?.count ?? 0 };
 }
 
-export async function allDues(db: DbOrTx, filter: { batchId?: string; q?: string } = {}) {
-  const q = filter.q?.trim();
-  const like = q ? `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null;
-  const list = await loadStudents(db, [
-    eq(students.status, 'active'),
-    ...(filter.batchId ? [eq(students.batchId, filter.batchId)] : []),
-    ...(like
-      ? [
-          sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like} or ${schema.guardians.phone} like ${like})`,
-        ]
-      : []),
-  ]);
+/** Every active student and everything they still owe, for totals. */
+export async function allDues(db: DbOrTx) {
+  const list = await loadStudents(db, [eq(students.status, 'active')]);
   const insts = await installmentsFor(
     db,
     list.map((s) => s.id),
   );
-  const dues: DueItem[] = list.flatMap((s) =>
-    duesOf(s.id, insts.get(s.id) ?? []).map((d) => ({
-      ...d,
-      studentName: s.name,
-      batchName: s.batchName,
-    })),
-  );
-  return { list, dues };
+  return { list, dues: list.flatMap((s) => duesOf(s.id, insts.get(s.id) ?? [])) };
 }
 
 export async function feeSummary(db: DbOrTx, actor: Actor | null): Promise<FeeSummary> {
@@ -444,7 +442,7 @@ export async function feeSummary(db: DbOrTx, actor: Actor | null): Promise<FeeSu
     left.map((s) => s.id),
   );
   const leftDues = left.flatMap((s) => duesOf(s.id, leftInsts.get(s.id) ?? []));
-  const sum = (x: DueItem[]) => x.reduce((a, d) => a + d.amount, 0);
+  const sum = (x: { amount: number }[]) => x.reduce((a, d) => a + d.amount, 0);
   return {
     overdueTotal: sum(overdue),
     overdueCount: overdue.length,
@@ -459,44 +457,96 @@ export async function feeSummary(db: DbOrTx, actor: Actor | null): Promise<FeeSu
   };
 }
 
+/**
+ * One page of the Fees tabs. Overdue: latest due date first. Due in 7 days: the next one due
+ * first. Paid this month: latest payment first.
+ */
 export async function listDues(
   db: DbOrTx,
   actor: Actor | null,
   tab: string,
-  filter: { batchId?: string; q?: string },
-): Promise<DueItem[]> {
+  opts: { batchId?: string; q?: string; page?: string },
+): Promise<Paged<DueItem>> {
   requireOwner(actor);
+  const like = likeOf(opts.q);
+  const search = like ? studentSearch(like, true) : undefined;
+  const on = today();
   if (tab === 'paid') {
     // Every valid payment this month, also from students who have left since, so the list
     // always adds up to "Collected this month".
-    const t = filter.q?.trim();
-    const like = t ? `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null;
-    const rs = await receipts(db, [
-      isNull(payments.voidedAt),
-      gte(payments.paidOn, monthStart(today())),
-      filter.batchId ? sql`${paymentBatch} = ${filter.batchId}` : undefined,
-      like
-        ? sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like} or exists (
-            select 1 from student_guardians sg join guardians g on g.id = sg.guardian_id
-            where sg.student_id = ${students.id} and g.phone like ${like}))`
-        : undefined,
-    ]);
-    return rs.map((r) => ({
+    const list = await receiptPage(
+      db,
+      [
+        isNull(payments.voidedAt),
+        gte(payments.paidOn, monthStart(on)),
+        opts.batchId ? sql`${paymentBatch} = ${opts.batchId}` : undefined,
+        search,
+      ],
+      opts.page,
+    );
+    return {
+      ...list,
+      items: list.items.map((r) => ({
+        studentId: r.studentId,
+        studentName: r.studentName,
+        batchName: r.batchName,
+        installment: r.installmentLabel,
+        dueDate: r.date,
+        amount: r.amount,
+        daysOverdue: 0,
+      })),
+    };
+  }
+  const i = feeInstallments;
+  const where = and(
+    isNull(i.deletedAt),
+    gt(i.amountPaise, i.paidPaise),
+    tab === 'overdue' ? lt(i.dueDate, on) : between(i.dueDate, on, addDays(on, 7)),
+    isNull(students.deletedAt),
+    eq(students.status, 'active'),
+    opts.batchId ? eq(students.batchId, opts.batchId) : undefined,
+    search,
+  );
+  const count = db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(i)
+    .innerJoin(students, eq(students.id, i.studentId))
+    .where(where)
+    .then((r) => r[0]!.n);
+  return paged(opts.page, count, async (limit, offset) => {
+    const rows = await db
+      .select({
+        studentId: students.id,
+        studentName: students.fullName,
+        batchName: batches.name,
+        seq: i.seq,
+        of: sql<number>`(select count(*)::int from fee_installments x
+          where x.student_id = ${students.id} and x.deleted_at is null)`,
+        dueDate: i.dueDate,
+        amountPaise: i.amountPaise,
+        paidPaise: i.paidPaise,
+      })
+      .from(i)
+      .innerJoin(students, eq(students.id, i.studentId))
+      .innerJoin(batches, eq(batches.id, students.batchId))
+      .where(where)
+      .orderBy(
+        tab === 'overdue' ? desc(i.dueDate) : asc(i.dueDate),
+        desc(students.createdAt),
+        desc(i.id),
+      )
+      .limit(limit)
+      .offset(offset);
+    return rows.map((r) => ({
       studentId: r.studentId,
       studentName: r.studentName,
       batchName: r.batchName,
-      installment: r.installmentLabel,
-      dueDate: r.date,
-      amount: r.amount,
-      daysOverdue: 0,
+      installment: `Inst ${r.seq} of ${r.of}`,
+      dueDate: r.dueDate,
+      amount: toRupees(r.amountPaise - r.paidPaise),
+      daysOverdue: daysBetween(r.dueDate, on),
     }));
-  }
-  const { dues } = await allDues(db, filter);
-  const pick =
-    tab === 'overdue'
-      ? dues.filter((d) => d.daysOverdue > 0)
-      : dues.filter((d) => d.daysOverdue <= 0 && d.daysOverdue >= -7);
-  return pick.sort((x, y) => y.daysOverdue - x.daysOverdue);
+  });
 }
 
 export async function ledger(db: DbOrTx, actor: Actor | null, idOrRoll: string): Promise<Ledger> {
@@ -506,7 +556,6 @@ export async function ledger(db: DbOrTx, actor: Actor | null, idOrRoll: string):
   return {
     student,
     installments: await installmentList(db, student.id),
-    receipts: await receipts(db, [eq(payments.studentId, student.id)]),
   };
 }
 

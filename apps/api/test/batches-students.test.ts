@@ -3,14 +3,15 @@ import { splitName } from '@kc/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { today } from '../src/lib/dates';
 import { checkFees } from '../src/services/fees';
-import { type Client, newBatch, newStudent, payment, signIn, useApp } from './helpers';
+import { type Client, all, newBatch, newStudent, payment, signIn, useApp } from './helpers';
 
 const ctx = useApp();
 let owner: Client;
 beforeAll(async () => {
   owner = await signIn(ctx.app, 'owner', 'owner123');
 });
-const names = (r: { body: { name: string }[] }) => r.body.map((x) => x.name);
+type Named = { name: string }[];
+const names = (r: Named | { body: Named }) => ('body' in r ? r.body : r).map((x) => x.name);
 
 describe('WhatsApp reminders are paused', () => {
   it.each(['absent', 'fees', 'attendance'])('refuses the %s list', async (kind) => {
@@ -20,7 +21,7 @@ describe('WhatsApp reminders are paused', () => {
     expect(r.raw.body).not.toMatch(/\d{10}/);
   });
   it('refuses to log a send', async () => {
-    const s = (await owner.get('/students')).body[0];
+    const s = (await owner.get('/students')).body.items[0];
     const r = await owner.post('/whatsapp/log', { studentId: s.id, kind: 'fees' });
     expect(r.status).toBe(409);
   });
@@ -70,9 +71,9 @@ describe('batches', () => {
     });
     expect(closed.body.isActive).toBe(false);
     expect(names(await owner.get('/batches'))).not.toContain(b.name);
-    expect(names(await owner.get('/batches/all'))).toContain(b.name);
-    expect(names(await owner.get('/students'))).not.toContain(s.name);
-    expect(names(await owner.get('/students?status=left'))).toContain(s.name);
+    expect(names(await all(owner, '/batches/all'))).toContain(b.name);
+    expect(names(await all(owner, '/students'))).not.toContain(s.name);
+    expect(names(await all(owner, '/students?filter=left'))).toContain(s.name);
 
     // Nobody can be put into a closed batch, or come back to it.
     await expect(newStudent(owner, b.id)).rejects.toThrow(/closed/);
@@ -80,13 +81,13 @@ describe('batches', () => {
 
     expect((await owner.post(`/batches/${b.id}/status`, { isActive: true })).status).toBe(200);
     expect((await owner.post(`/students/${s.id}/status`, { status: 'active' })).status).toBe(200);
-    expect(names(await owner.get('/students'))).toContain(s.name);
+    expect(names(await all(owner, '/students'))).toContain(s.name);
   });
 
   it('deletes only a batch that was never used', async () => {
     const empty = await newBatch(owner);
     expect((await owner.del(`/batches/${empty.id}`)).status).toBe(200);
-    expect(names(await owner.get('/batches/all'))).not.toContain(empty.name);
+    expect(names(await all(owner, '/batches/all'))).not.toContain(empty.name);
     const used = await newBatch(owner);
     await newStudent(owner, used.id);
     expect((await owner.del(`/batches/${used.id}`)).status).toBe(409);
@@ -192,7 +193,7 @@ describe('correcting a student', () => {
     const after = (await owner.get('/fees/summary')).body;
     expect(after.outstanding).toBe(before.outstanding - 30000);
     expect(after.leftOwing).toBe(before.leftOwing + 30000);
-    expect(names(await owner.get('/students'))).not.toContain(s.name);
+    expect(names(await all(owner, '/students'))).not.toContain(s.name);
     // They can still pay.
     expect((await owner.post(`/students/${s.id}/payments`, payment(30000))).status).toBe(200);
     expect((await owner.get('/fees/summary')).body.leftOwing).toBe(before.leftOwing);

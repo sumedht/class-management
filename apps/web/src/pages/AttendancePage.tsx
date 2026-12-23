@@ -7,6 +7,7 @@ import { ApiError, api } from '../api/client';
 import { useSession } from '../auth/useSession';
 import { exportReport } from '../lib/exportReport';
 import { Page } from '../components/AppShell';
+import { Pager, usePaged } from '../components/Paging';
 import { DateInput } from '../components/DateInput';
 import {
   Avatar,
@@ -302,15 +303,17 @@ function MonthlyReport(props: BatchProps) {
   const { batchId } = props;
   const isOwner = useSession()?.role === 'owner';
   const toast = useToast();
-  const report = useQuery({
-    queryKey: ['attendance-monthly', batchId],
-    queryFn: () => api.attendance.monthly(batchId),
-    enabled: !!batchId,
-  });
-  const rows = report.data ?? [];
-  const avg = rows.length ? rows.reduce((a, r) => a + r.pct, 0) / rows.length : 0;
-  const below = rows.filter((r) => r.pct < 75);
-  const perfect = rows.filter((r) => r.pct === 100).length;
+  const [report, setPage] = usePaged(
+    ['attendance-monthly', batchId],
+    (page) => api.attendance.monthly(batchId, page),
+    { enabled: !!batchId },
+  );
+  const rows = report.data?.items ?? [];
+  const { average, perfect, belowIds } = report.data?.summary ?? {
+    average: 0,
+    perfect: 0,
+    belowIds: [],
+  };
   const month = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
   return (
@@ -322,11 +325,11 @@ function MonthlyReport(props: BatchProps) {
         </Field>
         <Card className="px-3 py-2">
           <div className="text-xs text-muted">Batch average</div>
-          <div className="num font-semibold">{avg.toFixed(1)}%</div>
+          <div className="num font-semibold">{average.toFixed(1)}%</div>
         </Card>
         <Card className="px-3 py-2">
           <div className="text-xs text-muted">Below 75%</div>
-          <div className="num font-semibold text-bad">{below.length} students</div>
+          <div className="num font-semibold text-bad">{belowIds.length} students</div>
         </Card>
         <Card className="hidden px-3 py-2 md:block">
           <div className="text-xs text-muted">Perfect attendance</div>
@@ -348,11 +351,8 @@ function MonthlyReport(props: BatchProps) {
           >
             <Download className="size-4" /> Export to Excel
           </Button>
-          {REMINDERS_ENABLED && below.length > 0 && (
-            <Link
-              to="/whatsapp"
-              search={{ kind: 'attendance', ids: below.map((r) => r.student.id).join(',') }}
-            >
+          {REMINDERS_ENABLED && belowIds.length > 0 && (
+            <Link to="/whatsapp" search={{ kind: 'attendance', ids: belowIds.join(',') }}>
               <Button variant="whatsapp" size="sm">
                 <MessageCircle className="size-4" /> Remind all &lt; 75%
               </Button>
@@ -417,6 +417,7 @@ function MonthlyReport(props: BatchProps) {
             ))}
           </ul>
         )}
+        <Pager data={report.data} onPage={setPage} />
       </Card>
     </div>
   );

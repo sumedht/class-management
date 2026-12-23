@@ -13,6 +13,7 @@ import {
 } from '@kc/shared';
 import { api } from '../api/client';
 import { Page } from '../components/AppShell';
+import { Pager, usePaged } from '../components/Paging';
 import {
   Avatar,
   Badge,
@@ -43,7 +44,7 @@ const PERMISSIONS: [string, boolean, string | boolean, string | boolean][] = [
 export function StaffPage() {
   const qc = useQueryClient();
   const toast = useToast();
-  const staff = useQuery({ queryKey: ['staff'], queryFn: api.staff.list });
+  const [staff, setPage] = usePaged(['staff'], api.staff.list);
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<StaffMember | null>(null);
@@ -83,14 +84,14 @@ export function StaffPage() {
           <ListSkeleton />
         ) : staff.isError ? (
           <ErrorState error={staff.error} onRetry={() => staff.refetch()} />
-        ) : staff.data.length === 0 ? (
+        ) : staff.data.total === 0 ? (
           <EmptyState
             title="No staff yet"
             body="Add a teacher so they can mark attendance and enter marks."
           />
         ) : (
           <ul className="divide-y divide-line">
-            {staff.data.map((m) => (
+            {staff.data.items.map((m) => (
               <li
                 key={m.id}
                 className={cx(
@@ -145,6 +146,7 @@ export function StaffPage() {
             ))}
           </ul>
         )}
+        <Pager data={staff.data} onPage={setPage} />
       </Card>
 
       <Card className="mt-5 overflow-x-auto">
@@ -185,6 +187,7 @@ export function StaffPage() {
           onClose={() => setAdding(false)}
           onCreated={(name, p) => {
             setAdding(false);
+            setPage(1);
             setPin({ name, pin: p });
           }}
         />

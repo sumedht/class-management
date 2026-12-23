@@ -1,25 +1,40 @@
-import { testSchema, type Test, type TestInput } from '@kc/shared';
+import {
+  testSchema,
+  type Paged,
+  type StudentTestResult,
+  type Test,
+  type TestInput,
+} from '@kc/shared';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { canSeeBatch, requireStaff, type Actor } from '../lib/auth';
 import { forbidden, notFound, parse, unprocessable } from '../lib/errors';
-import { batchScope, isUuid } from './common';
+import { paged } from '../lib/paging';
+import { batchScope, isUuid, studentKey } from './common';
 
 const { tests, testScores, students } = schema;
+
+const newestFirst = [desc(tests.testDate), desc(tests.createdAt), desc(tests.id)];
 
 /**
  * Tests with one row per active student of the batch, plus anyone who already has a mark in the
  * test (they may have moved batch or left since). A saved row with no marks means absent; no
  * saved row means not entered yet.
  */
-export async function loadTests(db: DbOrTx, where: Parameters<typeof and>): Promise<Test[]> {
-  const ts = await db
+export async function loadTests(
+  db: DbOrTx,
+  where: Parameters<typeof and>,
+  page?: { limit: number; offset: number },
+): Promise<Test[]> {
+  const query = db
     .select()
     .from(tests)
     .where(and(isNull(tests.deletedAt), ...where))
-    .orderBy(desc(tests.testDate), desc(tests.createdAt));
+    .orderBy(...newestFirst)
+    .$dynamic();
+  const ts = await (page ? query.limit(page.limit).offset(page.offset) : query);
   if (!ts.length) return [];
   const batchIds = [...new Set(ts.map((t) => t.batchId))];
   const scores = await db
@@ -73,9 +88,60 @@ export async function loadTests(db: DbOrTx, where: Parameters<typeof and>): Prom
   }));
 }
 
-export async function listTests(db: DbOrTx, actor: Actor | null) {
+export async function listTests(
+  db: DbOrTx,
+  actor: Actor | null,
+  page?: string,
+): Promise<Paged<Test>> {
   const a = requireStaff(actor);
-  return loadTests(db, [batchScope(a, tests.batchId)]);
+  const mine = batchScope(a, tests.batchId);
+  return paged(page, db.$count(tests, and(isNull(tests.deletedAt), mine)), (limit, offset) =>
+    loadTests(db, [mine], { limit, offset }),
+  );
+}
+
+/** One student's tests: those of their batch now, and any other test they have a mark in. */
+export async function studentTests(
+  db: DbOrTx,
+  actor: Actor | null,
+  idOrRoll: string,
+  page?: string,
+): Promise<Paged<StudentTestResult>> {
+  const a = requireStaff(actor);
+  const s = await db.query.students.findFirst({
+    where: and(studentKey(idOrRoll), isNull(students.deletedAt)),
+  });
+  if (!s) throw notFound('Student');
+  if (!canSeeBatch(a, s.batchId)) throw forbidden('This student is not in your batches.');
+  const own = and(eq(testScores.testId, tests.id), eq(testScores.studentId, s.id));
+  const where = and(
+    isNull(tests.deletedAt),
+    batchScope(a, tests.batchId),
+    or(
+      s.status === 'active' ? eq(tests.batchId, s.batchId) : undefined,
+      sql`exists (select 1 from test_scores ts where ts.test_id = ${tests.id} and ts.student_id = ${s.id})`,
+    ),
+  );
+  return paged(page, db.$count(tests, where), async (limit, offset) => {
+    const rows = await db
+      .select({ t: tests, scoreOf: testScores.studentId, marks: testScores.marks })
+      .from(tests)
+      .leftJoin(testScores, own)
+      .where(where)
+      .orderBy(...newestFirst)
+      .limit(limit)
+      .offset(offset);
+    return rows.map(({ t, scoreOf, marks }) => ({
+      id: t.id,
+      name: t.name,
+      subject: t.subject,
+      date: t.testDate,
+      maxMarks: t.maxMarks,
+      marks,
+      // A saved row with no marks means absent.
+      absent: scoreOf !== null && marks === null,
+    }));
+  });
 }
 
 async function visibleTest(db: DbOrTx, a: Actor, id: string) {

@@ -78,7 +78,7 @@ export function registerRoutes(
   );
 
   /* ----------------------------------------------------------- students and batches */
-  app.get('/batches/all', (req) => batches.listAll(db, req.actor));
+  app.get('/batches/all', (req) => batches.listAll(db, req.actor, (req.query as Q).page));
   app.post('/batches', (req) => batches.create(db, req.actor, req.body as never));
   app.patch('/batches/:id', (req) =>
     batches.update(db, req.actor, (req.params as P).id!, req.body as never),
@@ -88,12 +88,12 @@ export function registerRoutes(
   );
   app.delete('/batches/:id', (req) => batches.remove(db, req.actor, (req.params as P).id!));
   app.get('/batches', (req) => students.listBatches(db, req.actor));
-  app.get('/students', (req) => {
-    const q = req.query as Q;
-    return students.listStudents(db, req.actor, { batchId: q.batchId, q: q.q, status: q.status });
-  });
+  app.get('/students', (req) => students.listStudents(db, req.actor, req.query as Q));
   app.get('/students/roll-numbers', (req) => students.rollNumbers(db, req.actor));
   app.get('/students/:id', (req) => students.getStudent(db, req.actor, (req.params as P).id!));
+  app.get('/students/:id/tests', (req) =>
+    tests.studentTests(db, req.actor, (req.params as P).id!, (req.query as Q).page),
+  );
   app.patch('/students/:id', (req) =>
     students.updateStudent(db, req.actor, (req.params as P).id!, req.body as never),
   );
@@ -119,15 +119,16 @@ export function registerRoutes(
     return attendance.getAttendance(db, req.actor, q.batchId ?? '', q.date ?? '');
   });
   app.put('/attendance', (req) => attendance.saveAttendance(db, req.actor, req.body));
-  app.get('/attendance/monthly', (req) =>
-    attendance.monthlyAttendance(db, req.actor, (req.query as Q).batchId ?? ''),
-  );
+  app.get('/attendance/monthly', (req) => {
+    const q = req.query as Q;
+    return attendance.monthlyAttendance(db, req.actor, q.batchId ?? '', q.page);
+  });
 
   /* ----------------------------------------------------------- fees */
   app.get('/fees/summary', (req) => fees.feeSummary(db, req.actor));
   app.get('/fees/dues', (req) => {
     const q = req.query as Q;
-    return fees.listDues(db, req.actor, q.tab ?? 'overdue', { batchId: q.batchId, q: q.q });
+    return fees.listDues(db, req.actor, q.tab ?? 'overdue', q);
   });
   app.get('/students/:id/ledger', (req) => fees.ledger(db, req.actor, (req.params as P).id!));
   app.put('/students/:id/installments', (req) =>
@@ -143,7 +144,7 @@ export function registerRoutes(
       typeof key === 'string' && key.length <= 100 ? key : undefined,
     );
   });
-  app.get('/receipts', (req) => fees.listReceipts(db, req.actor, (req.query as Q).q));
+  app.get('/receipts', (req) => fees.listReceipts(db, req.actor, req.query as Q));
   app.get('/receipts/:no', (req) => fees.getReceipt(db, req.actor, (req.params as P).no!));
   app.post('/receipts/:no/void', (req) =>
     fees.voidReceipt(
@@ -155,7 +156,7 @@ export function registerRoutes(
   );
 
   /* ----------------------------------------------------------- tests */
-  app.get('/tests', (req) => tests.listTests(db, req.actor));
+  app.get('/tests', (req) => tests.listTests(db, req.actor, (req.query as Q).page));
   app.get('/tests/:id', (req) => tests.getTest(db, req.actor, (req.params as P).id!));
   app.post('/tests', (req) => tests.createTest(db, req.actor, req.body as never));
   app.put('/tests/:id/scores', (req) => {
@@ -164,14 +165,14 @@ export function registerRoutes(
   });
 
   /* ----------------------------------------------------------- office */
-  app.get('/enquiries', (req) => office.listEnquiries(db, req.actor));
+  app.get('/enquiries', (req) => office.listEnquiries(db, req.actor, req.query as Q));
   app.get('/enquiries/:id', (req) => office.getEnquiry(db, req.actor, (req.params as P).id!));
   app.post('/enquiries', (req) => office.createEnquiry(db, req.actor, req.body as never));
   app.patch('/enquiries/:id', (req) =>
     office.updateEnquiry(db, req.actor, (req.params as P).id!, req.body as never),
   );
 
-  app.get('/staff', (req) => office.listStaff(db, req.actor));
+  app.get('/staff', (req) => office.listStaff(db, req.actor, (req.query as Q).page));
   app.post('/staff', (req) => office.createStaff(db, req.actor, req.body as never));
   app.post('/staff/:id/status', (req) =>
     office.setStaffStatus(
@@ -186,10 +187,12 @@ export function registerRoutes(
   );
 
   app.get('/finance/month', (req) => office.financeMonth(db, req.actor));
+  app.get('/finance/entries', (req) => office.financeEntries(db, req.actor, req.query as Q));
   app.post('/expenses', (req) => office.addExpense(db, req.actor, req.body as never));
   app.post('/expenses/:id/pay', (req) =>
     office.payExpense(db, req.actor, (req.params as P).id!, req.body as never),
   );
+  app.get('/reports/exports', (req) => reports.listExports(db, req.actor, (req.query as Q).page));
   app.get('/reports/:key', (req) =>
     reports.buildReport(db, req.actor, (req.params as P).key!, req.query as never),
   );

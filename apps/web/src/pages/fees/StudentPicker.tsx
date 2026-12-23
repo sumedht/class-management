@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { api } from '../../api/client';
+import { Pager, usePaged } from '../../components/Paging';
 import { Avatar, EmptyState, Input, ListSkeleton, Modal } from '../../components/ui';
 
 /** Find a student to record a payment for. */
@@ -13,10 +13,9 @@ export function StudentPicker({
   onClose: () => void;
 }) {
   const [q, setQ] = useState('');
-  const list = useQuery({
-    queryKey: ['students', 'pick', q],
-    queryFn: () => api.students.list({ q }),
-  });
+  const [list, setPage] = usePaged(['students', 'pick', q], (page) =>
+    api.students.list({ q, page }),
+  );
   return (
     <Modal open onClose={onClose} title="Record payment for…">
       <div className="relative mb-3">
@@ -32,11 +31,11 @@ export function StudentPicker({
       </div>
       {list.isPending ? (
         <ListSkeleton rows={4} />
-      ) : list.data?.length === 0 ? (
+      ) : list.data?.total === 0 ? (
         <EmptyState title="No students match" />
       ) : (
         <ul className="max-h-80 divide-y divide-line overflow-y-auto">
-          {list.data?.map((s) => (
+          {list.data?.items.map((s) => (
             <li key={s.id}>
               <button
                 className="flex w-full items-center gap-3 p-2 text-left hover:bg-canvas"
@@ -54,6 +53,7 @@ export function StudentPicker({
           ))}
         </ul>
       )}
+      <Pager data={list.data} onPage={setPage} />
     </Modal>
   );
 }
