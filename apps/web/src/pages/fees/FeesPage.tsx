@@ -11,7 +11,7 @@ import {
   Search,
   Wallet,
 } from 'lucide-react';
-import { formatINR } from '@kc/shared';
+import { REMINDERS_ENABLED, formatINR } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import {
@@ -58,7 +58,7 @@ export function FeesPage() {
           <Button
             variant="secondary"
             onClick={() =>
-              exportReport('dues', 'Excel', { range: 'fy' })
+              exportReport('dues', 'Excel', { range: 'fy', batchId })
                 .then(({ file }) =>
                   toast(`Saved ${file.name}`, { sub: 'In your Downloads folder' }),
                 )
@@ -99,9 +99,14 @@ export function FeesPage() {
             sub={s && `${s.paymentsMonth} payments`}
           />
           <StatCard
-            label="Outstanding · year"
+            label="Total still to collect"
             icon={<IndianRupee className="size-4" />}
-            value={s ? formatINR(s.outstandingYear) : '…'}
+            value={s ? formatINR(s.outstanding) : '…'}
+            sub={
+              s && s.leftOwing > 0
+                ? `plus ${formatINR(s.leftOwing)} from ${s.leftOwingStudents} who left`
+                : undefined
+            }
           />
         </div>
       )}
@@ -157,16 +162,16 @@ export function FeesPage() {
           />
         ) : (
           <ul className="divide-y divide-line">
-            {dues.data.map((d) => (
+            {dues.data.map((d, n) => (
               <li
-                key={d.studentId + d.installment + d.dueDate}
+                key={`${d.studentId}-${d.installment}-${d.dueDate}-${n}`}
                 className="flex flex-wrap items-center gap-3 p-3"
               >
                 <Avatar name={d.studentName} tone="accent" />
                 <Link
                   to="/fees/$studentId"
                   params={{ studentId: d.studentId }}
-                  className="min-w-0 flex-1"
+                  className="min-w-40 flex-1"
                 >
                   <div className="truncate font-semibold">{d.studentName}</div>
                   <div className="text-xs text-muted">
@@ -186,15 +191,21 @@ export function FeesPage() {
                       {d.daysOverdue} days
                     </Badge>
                   )}
-                  {tab === 'soon' && <Badge tone="warn">in {-d.daysOverdue} days</Badge>}
+                  {tab === 'soon' && (
+                    <Badge tone="warn">
+                      {d.daysOverdue === 0 ? 'due today' : `in ${-d.daysOverdue} days`}
+                    </Badge>
+                  )}
                 </div>
                 {tab !== 'paid' && (
                   <div className="flex gap-2">
-                    <Link to="/whatsapp" search={{ kind: 'fees', ids: d.studentId }}>
-                      <Button variant="whatsapp" size="sm">
-                        <MessageCircle className="size-4" /> Remind
-                      </Button>
-                    </Link>
+                    {REMINDERS_ENABLED && (
+                      <Link to="/whatsapp" search={{ kind: 'fees', ids: d.studentId }}>
+                        <Button variant="whatsapp" size="sm">
+                          <MessageCircle className="size-4" /> Remind
+                        </Button>
+                      </Link>
+                    )}
                     <Button variant="secondary" size="sm" onClick={() => setPaying(d.studentId)}>
                       <Plus className="size-4" /> Record
                     </Button>
@@ -205,7 +216,7 @@ export function FeesPage() {
           </ul>
         )}
       </Card>
-      {tab === 'overdue' && (dues.data?.length ?? 0) > 0 && (
+      {REMINDERS_ENABLED && tab === 'overdue' && (dues.data?.length ?? 0) > 0 && (
         <div className="mt-3 flex justify-end">
           <Link to="/whatsapp" search={{ kind: 'fees' }}>
             <Button variant="whatsapp">

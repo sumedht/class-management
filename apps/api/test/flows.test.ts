@@ -67,7 +67,7 @@ describe('students', () => {
 describe('fees', () => {
   it('records a payment once per idempotency key, allocates oldest first and voids it back', async () => {
     const s = (await owner.get('/students?q=KC-T-001')).body[0];
-    const pay = { amount: 20000, mode: 'UPI', date: today(), reference: '', sendWhatsapp: false };
+    const pay = { amount: 20000, mode: 'UPI', date: today(), reference: '' };
     const key = { 'idempotency-key': 'test-key-1' };
     const r1 = await owner.post(`/students/${s.id}/payments`, pay, key);
     const r2 = await owner.post(`/students/${s.id}/payments`, pay, key);
@@ -100,7 +100,6 @@ describe('fees', () => {
       mode: 'UPI',
       date: addDays(today(), 3),
       reference: '',
-      sendWhatsapp: false,
     };
     expect(
       (await owner.post(`/students/${s.id}/payments`, base)).body.error.fields.date,
@@ -143,8 +142,6 @@ describe('attendance and tests', () => {
       (await owner.put('/attendance', { batchId: batch.id, date: addDays(today(), 1), marks }))
         .status,
     ).toBe(422);
-    const q = await owner.get('/whatsapp/queue?kind=absent');
-    expect(q.body.map((r: { studentId: string }) => r.studentId)).toContain(rows[0].student.id);
   });
 
   it('lets a teacher create a test and enter marks within range', async () => {

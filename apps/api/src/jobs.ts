@@ -25,6 +25,7 @@ export async function startJobs(url: string, db: Db, log: (msg: string) => void)
           and(isNotNull(schema.sessions.revokedAt), lt(schema.sessions.revokedAt, cutoff)),
         ),
       );
+    await db.delete(schema.passwordResets).where(lt(schema.passwordResets.expiresAt, cutoff));
   });
 
   return boss;

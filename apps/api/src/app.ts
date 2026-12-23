@@ -8,6 +8,7 @@ import type { Config } from './config';
 import type { Db } from './db/client';
 import { SESSION, resolveSession, type Actor } from './lib/auth';
 import { HttpError } from './lib/errors';
+import { createMailer, type Mailer } from './lib/mail';
 import { registerRoutes } from './routes';
 
 declare module 'fastify' {
@@ -18,7 +19,11 @@ declare module 'fastify' {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export async function buildApp(config: Config, db: Db) {
+export async function buildApp(
+  config: Config,
+  db: Db,
+  mailer: Mailer | null = createMailer(config),
+) {
   const app = Fastify({
     trustProxy: config.TRUST_PROXY,
     bodyLimit: 1_000_000,
@@ -87,7 +92,11 @@ export async function buildApp(config: Config, db: Db) {
         const token = bearer ?? cookieToken;
         req.actor = token ? await resolveSession(db, token, req.ip) : null;
       });
-      registerRoutes(api, db, { cookieSecure: config.COOKIE_SECURE });
+      registerRoutes(api, db, {
+        cookieSecure: config.COOKIE_SECURE,
+        mailer,
+        publicUrl: config.PUBLIC_URL,
+      });
       api.setNotFoundHandler((_req, reply) =>
         reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'No such API endpoint.' } }),
       );

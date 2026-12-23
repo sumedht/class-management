@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { AlertTriangle, CalendarCheck, MessageCircle, Users, Wallet } from 'lucide-react';
-import { formatINR, formatLakh } from '@kc/shared';
+import { REMINDERS_ENABLED, formatINR } from '@kc/shared';
 import { api } from '../api/client';
 import { Page } from '../components/AppShell';
 import {
@@ -39,7 +39,7 @@ export function DashboardPage() {
         <div className="grid gap-5 lg:grid-cols-3">
           <div className="grid grid-cols-2 gap-3 lg:col-span-3 lg:grid-cols-4">
             <StatCard
-              label="Today's attendance"
+              label="Attendance · 30 days"
               value={`${q.data.attendancePct}%`}
               icon={<CalendarCheck className="size-4" />}
               tone="ok"
@@ -51,13 +51,13 @@ export function DashboardPage() {
             />
             <StatCard
               label="Collected · this month"
-              value={formatLakh(q.data.collectedMonth)}
+              value={formatINR(q.data.collectedMonth)}
               icon={<Wallet className="size-4" />}
               tone="ok"
             />
             <StatCard
               label="Overdue fees"
-              value={formatLakh(q.data.overdueTotal)}
+              value={formatINR(q.data.overdueTotal)}
               icon={<AlertTriangle className="size-4" />}
               tone="bad"
             />
@@ -104,14 +104,16 @@ export function DashboardPage() {
                         <div className="num font-semibold text-bad">{formatINR(d.amount)}</div>
                         <div className="text-xs text-bad">{d.daysOverdue}d overdue</div>
                       </div>
-                      <Link
-                        to="/whatsapp"
-                        search={{ kind: 'fees', ids: d.studentId }}
-                        aria-label={`Remind ${d.studentName}'s parent on WhatsApp`}
-                        className="grid size-10 place-items-center rounded-lg bg-wa text-wa-ink"
-                      >
-                        <MessageCircle className="size-5" />
-                      </Link>
+                      {REMINDERS_ENABLED && (
+                        <Link
+                          to="/whatsapp"
+                          search={{ kind: 'fees', ids: d.studentId }}
+                          aria-label={`Remind ${d.studentName}'s parent on WhatsApp`}
+                          className="grid size-10 place-items-center rounded-lg bg-wa text-wa-ink"
+                        >
+                          <MessageCircle className="size-5" />
+                        </Link>
+                      )}
                     </div>
                   ))
                 )
@@ -130,14 +132,16 @@ export function DashboardPage() {
                       <div className="text-xs text-muted">{s.batchName}</div>
                     </Link>
                     <div className="num font-semibold text-bad">{s.attendancePct}%</div>
-                    <Link
-                      to="/whatsapp"
-                      search={{ kind: 'attendance', ids: s.id }}
-                      aria-label={`Message ${s.name}'s parent`}
-                      className="grid size-10 place-items-center rounded-lg bg-wa text-wa-ink"
-                    >
-                      <MessageCircle className="size-5" />
-                    </Link>
+                    {REMINDERS_ENABLED && (
+                      <Link
+                        to="/whatsapp"
+                        search={{ kind: 'attendance', ids: s.id }}
+                        aria-label={`Message ${s.name}'s parent`}
+                        className="grid size-10 place-items-center rounded-lg bg-wa text-wa-ink"
+                      >
+                        <MessageCircle className="size-5" />
+                      </Link>
+                    )}
                   </div>
                 ))
               )}

@@ -16,6 +16,9 @@ import { StudentsPage } from './pages/students/StudentsPage';
 import { StudentFormPage } from './pages/students/StudentFormPage';
 import { BulkPastePage } from './pages/students/BulkPastePage';
 import { StudentProfilePage } from './pages/students/StudentProfilePage';
+import { BatchesPage } from './pages/students/BatchesPage';
+import { EditStudentPage } from './pages/students/EditStudentPage';
+import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordResetPages';
 import { BatchDirectoryPage } from './pages/students/BatchDirectoryPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { WhatsAppQueuePage } from './pages/WhatsAppQueuePage';
@@ -52,6 +55,18 @@ const loginRoute = createRoute({
     if (session.get()) throw redirect({ to: homeFor() });
   },
   component: LoginPage,
+});
+
+const forgotRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/forgot-password',
+  component: ForgotPasswordPage,
+});
+/** Opened from the emailed link, also when someone is still signed in. */
+const resetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reset-password',
+  component: ResetPasswordPage,
 });
 
 const parentRoute = createRoute({
@@ -122,6 +137,11 @@ const studentProfileRoute = createRoute({
   path: '/students/$studentId',
   component: StudentProfilePage,
 });
+const studentEditRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/students/$studentId/edit',
+  component: ownerOnly(EditStudentPage),
+});
 const batchesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/batches',
@@ -129,7 +149,7 @@ const batchesRoute = createRoute({
     ...searchQ(s),
     batch: typeof s.batch === 'string' ? s.batch : undefined,
   }),
-  component: BatchDirectoryPage,
+  component: () => (session.get()?.role === 'owner' ? <BatchesPage /> : <BatchDirectoryPage />),
 });
 const attendanceRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -208,6 +228,8 @@ const reportsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  forgotRoute,
+  resetRoute,
   parentRoute,
   appRoute.addChildren([
     dashboardRoute,
@@ -215,6 +237,7 @@ const routeTree = rootRoute.addChildren([
     studentNewRoute,
     importRoute,
     studentProfileRoute,
+    studentEditRoute,
     batchesRoute,
     attendanceRoute,
     whatsappRoute,

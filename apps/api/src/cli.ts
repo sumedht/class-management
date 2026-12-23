@@ -7,17 +7,26 @@
  *     Gives an owner a new random password and signs them out everywhere.
  *   pnpm --filter @kc/api cli add-batch "<Name>" "<Course>" <academic year> <roll prefix>
  *     Example: add-batch "11th Batch A" "JEE Foundation" 2026-27 KC11A
+ *   pnpm --filter @kc/api cli check-fees
+ *     Compares every student's installments with their receipts. Changes nothing.
+ *   pnpm --filter @kc/api cli test-email
+ *     Sends a test message to OWNER_EMAIL.
  */
 import { randomBytes } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { createDb, schema, type Db } from './db/client';
 import { hashSecret } from './lib/auth';
 import { audit } from './lib/audit';
+import { loadConfig } from './config';
+import { createMailer } from './lib/mail';
+import { checkFees as findFeeProblems } from './services/fees';
 
 const USAGE = `Commands:
   create-owner <username> "<Full name>"
   reset-owner-password <username>
-  add-batch "<Name>" "<Course>" <academic year, e.g. 2026-27> <roll prefix, e.g. KC11A>`;
+  add-batch "<Name>" "<Course>" <academic year, e.g. 2026-27> <roll prefix, e.g. KC11A>
+  check-fees
+  test-email`;
 
 const { staffUsers, sessions, batches } = schema;
 
@@ -99,6 +108,23 @@ async function addBatch(
   console.log(`Batch "${row.name}" added. Roll numbers start at ${rollPrefix}-001.`);
 }
 
+async function checkFees(db: Db) {
+  const problems = await findFeeProblems(db);
+  if (problems.length)
+    throw new Error(`Found ${problems.length} problem(s):\n  ${problems.join('\n  ')}`);
+  console.log('Fees check passed: every installment matches its receipts.');
+}
+
+async function testEmail() {
+  const mailer = createMailer(loadConfig());
+  if (!mailer) throw new Error('Email is not set up: OWNER_EMAIL, SMTP_USER and SMTP_PASS.');
+  await mailer({
+    subject: 'Kshirsagar Admin: test email',
+    text: 'Email from the admin system works. Password reset links will arrive here.',
+  });
+  console.log('Test email sent.');
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 const run =
   cmd === 'create-owner' && args.length >= 2
@@ -107,7 +133,11 @@ const run =
       ? (db: Db) => resetOwnerPassword(db, args[0]!)
       : cmd === 'add-batch' && args.length === 4 && args.every((a) => a.trim())
         ? (db: Db) => addBatch(db, args[0]!, args[1]!, args[2]!, args[3]!)
-        : null;
+        : cmd === 'check-fees'
+          ? checkFees
+          : cmd === 'test-email'
+            ? testEmail
+            : null;
 if (!run) {
   console.error(USAGE);
   process.exit(1);

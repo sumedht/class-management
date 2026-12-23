@@ -9,7 +9,20 @@ import {
   type PaymentInput,
   type Receipt,
 } from '@kc/shared';
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { requireOwner, type Actor } from '../lib/auth';
@@ -38,14 +51,22 @@ const receiptCols = {
   totalFeePaise: payments.totalFeePaise,
   paidToDatePaise: payments.paidToDatePaise,
   voidedAt: payments.voidedAt,
+  voidReason: payments.voidReason,
 };
 
-async function receipts(db: DbOrTx, where: (SQL | undefined)[], limit = 200): Promise<Receipt[]> {
+/** The batch a payment belongs to: the student's batch on that day, not where they are now. */
+export const paymentBatch = sql`coalesce(${payments.batchId}, ${students.batchId})`;
+
+async function receipts(
+  db: DbOrTx,
+  where: (SQL | undefined)[],
+  limit = 20_000,
+): Promise<Receipt[]> {
   const rows = await db
     .select(receiptCols)
     .from(payments)
     .innerJoin(students, eq(students.id, payments.studentId))
-    .innerJoin(batches, eq(batches.id, students.batchId))
+    .innerJoin(batches, eq(batches.id, paymentBatch))
     .where(and(...where))
     .orderBy(desc(payments.paidOn), desc(payments.createdAt))
     .limit(limit);
@@ -62,17 +83,30 @@ async function receipts(db: DbOrTx, where: (SQL | undefined)[], limit = 200): Pr
     installmentLabel: r.installmentLabel,
     totalFee: toRupees(r.totalFeePaise),
     paidToDate: toRupees(r.paidToDatePaise),
-    ...(r.voidedAt ? { voided: true } : {}),
+    ...(r.voidedAt ? { voided: true, voidReason: r.voidReason ?? '' } : {}),
   }));
 }
+
+/** The list shows the newest ones; search finds the rest. */
+export const RECEIPT_LIST_MAX = 500;
 
 export async function listReceipts(db: DbOrTx, actor: Actor | null, q = '') {
   requireOwner(actor);
   const t = q.trim();
   const like = `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-  return receipts(db, [
-    t ? or(ilike(payments.receiptNo, like), ilike(students.fullName, like)) : undefined,
-  ]);
+  return receipts(
+    db,
+    [
+      t
+        ? or(
+            ilike(payments.receiptNo, like),
+            ilike(students.fullName, like),
+            ilike(students.rollNo, like),
+          )
+        : undefined,
+    ],
+    RECEIPT_LIST_MAX,
+  );
 }
 
 export async function getReceipt(db: DbOrTx, actor: Actor | null, no: string) {
@@ -80,6 +114,127 @@ export async function getReceipt(db: DbOrTx, actor: Actor | null, no: string) {
   const [r] = await receipts(db, [sql`lower(${payments.receiptNo}) = lower(${no})`], 1);
   if (!r) throw notFound('Receipt');
   return r;
+}
+
+/* ------------------------------------------------------------------ keeping the money right */
+
+/**
+ * Every change to a student's money (payment, void, plan edit) takes this lock first, so two
+ * changes to one student always run one after the other and never work from old amounts.
+ */
+export async function lockStudent(tx: DbOrTx, idOrRoll: string) {
+  const [s] = await tx
+    .select()
+    .from(students)
+    .where(and(studentKey(idOrRoll), isNull(students.deletedAt)))
+    .for('update');
+  if (!s) throw notFound('Student');
+  return s;
+}
+
+const installmentRows = (tx: DbOrTx, studentId: string) =>
+  tx
+    .select()
+    .from(feeInstallments)
+    .where(and(eq(feeInstallments.studentId, studentId), isNull(feeInstallments.deletedAt)))
+    .orderBy(feeInstallments.seq);
+
+const validPayments = (tx: DbOrTx, studentId: string) =>
+  tx
+    .select({ id: payments.id, amountPaise: payments.amountPaise })
+    .from(payments)
+    .where(and(eq(payments.studentId, studentId), isNull(payments.voidedAt)))
+    .orderBy(asc(payments.paidOn), asc(payments.createdAt));
+
+/** Spreads payments over installments, earliest installment first. Pure, so it is easy to test. */
+export function spread(
+  pays: { id: string; amountPaise: number }[],
+  insts: { seq: number; amountPaise: number }[],
+) {
+  const paid = new Map(insts.map((i) => [i.seq, 0]));
+  const allocs: { paymentId: string; seq: number; amountPaise: number }[] = [];
+  for (const p of pays) {
+    let left = p.amountPaise;
+    for (const i of insts) {
+      if (!left) break;
+      const take = Math.min(left, i.amountPaise - paid.get(i.seq)!);
+      if (take <= 0) continue;
+      paid.set(i.seq, paid.get(i.seq)! + take);
+      allocs.push({ paymentId: p.id, seq: i.seq, amountPaise: take });
+      left -= take;
+    }
+    // Never drop a rupee silently: callers check totals first, so this means a bug.
+    if (left) throw new Error(`Payment ${p.id} does not fit the installment plan`);
+  }
+  return { paid, allocs };
+}
+
+/** Rebuilds "paid" on every installment from the valid receipts. The student must be locked. */
+async function reapplyPayments(tx: DbOrTx, studentId: string) {
+  const insts = await installmentRows(tx, studentId);
+  const { paid, allocs } = spread(await validPayments(tx, studentId), insts);
+  const idBySeq = new Map(insts.map((i) => [i.seq, i.id]));
+  if (insts.length)
+    await tx.delete(paymentAllocations).where(
+      inArray(
+        paymentAllocations.installmentId,
+        insts.map((i) => i.id),
+      ),
+    );
+  for (const i of insts)
+    if (i.paidPaise !== paid.get(i.seq))
+      await tx
+        .update(feeInstallments)
+        .set({ paidPaise: paid.get(i.seq)! })
+        .where(eq(feeInstallments.id, i.id));
+  if (allocs.length)
+    await tx.insert(paymentAllocations).values(
+      allocs.map((x) => ({
+        paymentId: x.paymentId,
+        installmentId: idBySeq.get(x.seq)!,
+        amountPaise: x.amountPaise,
+      })),
+    );
+}
+
+/**
+ * Compares every student's installments with their receipts. Returns one line per problem;
+ * an empty list means the books agree. Used by the tests and by the `check-fees` command.
+ */
+export async function checkFees(db: DbOrTx): Promise<string[]> {
+  const problems: string[] = [];
+  const rows = await db.execute<{ roll_no: string; paid: string; received: string }>(sql`
+    select s.roll_no,
+      coalesce((select sum(paid_paise) from fee_installments i
+        where i.student_id = s.id and i.deleted_at is null), 0) as paid,
+      coalesce((select sum(amount_paise) from payments p
+        where p.student_id = s.id and p.voided_at is null), 0) as received
+    from students s`);
+  for (const r of rows)
+    if (Number(r.paid) !== Number(r.received))
+      problems.push(
+        `${r.roll_no}: installments show ₹${toRupees(Number(r.paid))} paid, receipts total ₹${toRupees(Number(r.received))}`,
+      );
+  const insts = await db.execute<{ roll_no: string; seq: number }>(sql`
+    select s.roll_no, i.seq from fee_installments i join students s on s.id = i.student_id
+    where i.paid_paise <> coalesce((select sum(a.amount_paise) from payment_allocations a
+      join payments p on p.id = a.payment_id and p.voided_at is null
+      where a.installment_id = i.id), 0)`);
+  for (const r of insts)
+    problems.push(`${r.roll_no}: installment ${r.seq} does not match its payments`);
+  const pays = await db.execute<{ receipt_no: string }>(sql`
+    select p.receipt_no from payments p where p.voided_at is null and p.amount_paise <>
+      coalesce((select sum(a.amount_paise) from payment_allocations a where a.payment_id = p.id), 0)`);
+  for (const r of pays)
+    problems.push(`Receipt ${r.receipt_no} is not fully applied to installments`);
+  const holes = await db.execute<{ roll_no: string }>(sql`
+    select distinct s.roll_no from fee_installments i
+      join fee_installments later on later.student_id = i.student_id and later.seq > i.seq
+      join students s on s.id = i.student_id
+    where i.paid_paise < i.amount_paise and later.paid_paise > 0`);
+  for (const r of holes)
+    problems.push(`${r.roll_no}: a later installment is paid before an earlier one`);
+  return problems;
 }
 
 /* ------------------------------------------------------------------ record payment */
@@ -109,30 +264,30 @@ export async function recordPayment(
   const data = parse(paymentSchema, input);
   if (daysBetween(data.date, today()) < 0)
     throw invalid({ date: 'Payment date cannot be in the future' });
-  const student = await db.query.students.findFirst({
-    where: and(studentKey(studentIdOrRoll), isNull(students.deletedAt)),
-  });
-  if (!student) throw notFound('Student');
-
-  if (idempotencyKey) {
-    const prior = await db.query.payments.findFirst({
-      where: eq(payments.idempotencyKey, idempotencyKey),
-    });
-    if (prior) {
-      if (prior.studentId !== student.id)
-        throw conflict('This request was already used for another student.');
-      return (await receipts(db, [eq(payments.id, prior.id)], 1))[0]!;
-    }
-  }
 
   const paymentId = await db.transaction(async (tx) => {
-    // Lock this student's installments so two payments cannot allocate the same rupees.
-    const insts = await tx
-      .select()
-      .from(feeInstallments)
-      .where(and(eq(feeInstallments.studentId, student.id), isNull(feeInstallments.deletedAt)))
-      .orderBy(feeInstallments.seq)
-      .for('update');
+    const student = await lockStudent(tx, studentIdOrRoll);
+
+    // Checked under the lock, so two copies of the same request cannot both pass.
+    if (idempotencyKey) {
+      const prior = await tx.query.payments.findFirst({
+        where: eq(payments.idempotencyKey, idempotencyKey),
+      });
+      if (prior) {
+        if (
+          prior.studentId !== student.id ||
+          prior.amountPaise !== toPaise(data.amount) ||
+          prior.mode !== modeToDb(data.mode) ||
+          prior.paidOn !== data.date
+        )
+          throw conflict(
+            `This form already saved receipt ${prior.receiptNo} for ₹${toRupees(prior.amountPaise).toLocaleString('en-IN')}. Close it and check the ledger before recording again.`,
+          );
+        return prior.id;
+      }
+    }
+
+    const insts = await installmentRows(tx, student.id);
     const totalPaise = insts.reduce((s, i) => s + i.amountPaise, 0);
     const balance = insts.reduce((s, i) => s + i.amountPaise - i.paidPaise, 0);
     let left = toPaise(data.amount);
@@ -159,6 +314,7 @@ export async function recordPayment(
       .insert(payments)
       .values({
         studentId: student.id,
+        batchId: student.batchId,
         amountPaise: toPaise(data.amount),
         mode: modeToDb(data.mode),
         reference: data.reference,
@@ -207,26 +363,19 @@ export async function voidReceipt(db: DbOrTx, actor: Actor | null, no: string, r
   if (typeof reason !== 'string' || reason.trim().length < 3)
     throw invalid({ reason: 'Give a reason' });
   const id = await db.transaction(async (tx) => {
-    const [p] = await tx
-      .select()
-      .from(payments)
-      .where(sql`lower(${payments.receiptNo}) = lower(${no})`)
-      .for('update');
-    if (!p) throw notFound('Receipt');
+    const byNo = sql`lower(${payments.receiptNo}) = lower(${no})`;
+    const found = await tx.query.payments.findFirst({ where: byNo });
+    if (!found) throw notFound('Receipt');
+    await lockStudent(tx, found.studentId);
+    // Read again under the lock: someone may have voided it a moment ago.
+    const p = (await tx.query.payments.findFirst({ where: byNo }))!;
     if (p.voidedAt) throw conflict('This receipt is already void.');
-    const allocs = await tx
-      .select()
-      .from(paymentAllocations)
-      .where(eq(paymentAllocations.paymentId, p.id));
-    for (const x of allocs)
-      await tx
-        .update(feeInstallments)
-        .set({ paidPaise: sql`${feeInstallments.paidPaise} - ${x.amountPaise}` })
-        .where(eq(feeInstallments.id, x.installmentId));
     await tx
       .update(payments)
       .set({ voidedAt: sql`now()`, voidReason: reason.trim().slice(0, 300) })
       .where(eq(payments.id, p.id));
+    // The other payments move up, so the earliest installments are always the paid ones.
+    await reapplyPayments(tx, p.studentId);
     await audit(
       tx,
       a,
@@ -287,6 +436,12 @@ export async function feeSummary(db: DbOrTx, actor: Actor | null): Promise<FeeSu
   const overdue = dues.filter((d) => d.daysOverdue > 0);
   const soon = dues.filter((d) => d.daysOverdue <= 0 && d.daysOverdue >= -7);
   const month = await collectedSince(db, monthStart(today()));
+  const left = await loadStudents(db, [ne(students.status, 'active')]);
+  const leftInsts = await installmentsFor(
+    db,
+    left.map((s) => s.id),
+  );
+  const leftDues = left.flatMap((s) => duesOf(s.id, leftInsts.get(s.id) ?? []));
   const sum = (x: DueItem[]) => x.reduce((a, d) => a + d.amount, 0);
   return {
     overdueTotal: sum(overdue),
@@ -296,7 +451,9 @@ export async function feeSummary(db: DbOrTx, actor: Actor | null): Promise<FeeSu
     dueSoonCount: soon.length,
     collectedMonth: month.total,
     paymentsMonth: month.count,
-    outstandingYear: sum(dues),
+    outstanding: sum(dues),
+    leftOwing: leftDues.reduce((a, d) => a + d.amount, 0),
+    leftOwingStudents: new Set(leftDues.map((d) => d.studentId)).size,
   };
 }
 
@@ -307,25 +464,32 @@ export async function listDues(
   filter: { batchId?: string; q?: string },
 ): Promise<DueItem[]> {
   requireOwner(actor);
-  const { list, dues } = await allDues(db, filter);
   if (tab === 'paid') {
-    const ids = new Set(list.map((s) => s.id));
+    // Every valid payment this month, also from students who have left since, so the list
+    // always adds up to "Collected this month".
+    const t = filter.q?.trim();
+    const like = t ? `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null;
     const rs = await receipts(db, [
       isNull(payments.voidedAt),
       gte(payments.paidOn, monthStart(today())),
+      filter.batchId ? sql`${paymentBatch} = ${filter.batchId}` : undefined,
+      like
+        ? sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like} or exists (
+            select 1 from student_guardians sg join guardians g on g.id = sg.guardian_id
+            where sg.student_id = ${students.id} and g.phone like ${like}))`
+        : undefined,
     ]);
-    return rs
-      .filter((r) => ids.has(r.studentId))
-      .map((r) => ({
-        studentId: r.studentId,
-        studentName: r.studentName,
-        batchName: r.batchName,
-        installment: r.installmentLabel,
-        dueDate: r.date,
-        amount: r.amount,
-        daysOverdue: 0,
-      }));
+    return rs.map((r) => ({
+      studentId: r.studentId,
+      studentName: r.studentName,
+      batchName: r.batchName,
+      installment: r.installmentLabel,
+      dueDate: r.date,
+      amount: r.amount,
+      daysOverdue: 0,
+    }));
   }
+  const { dues } = await allDues(db, filter);
   const pick =
     tab === 'overdue'
       ? dues.filter((d) => d.daysOverdue > 0)
@@ -360,46 +524,18 @@ export async function updatePlan(
   const plan = data.installments
     .map((i) => ({ dueDate: i.dueDate, amountPaise: toPaise(i.amount) }))
     .sort((x, y) => x.dueDate.localeCompare(y.dueDate));
-  const student = await db.query.students.findFirst({
-    where: and(studentKey(idOrRoll), isNull(students.deletedAt)),
-  });
-  if (!student) throw notFound('Student');
 
-  await db.transaction(async (tx) => {
-    const old = await tx
-      .select()
-      .from(feeInstallments)
-      .where(and(eq(feeInstallments.studentId, student.id), isNull(feeInstallments.deletedAt)))
-      .orderBy(feeInstallments.seq)
-      .for('update');
-    const pays = await tx
-      .select({ id: payments.id, amountPaise: payments.amountPaise })
-      .from(payments)
-      .where(and(eq(payments.studentId, student.id), isNull(payments.voidedAt)))
-      .orderBy(asc(payments.paidOn), asc(payments.createdAt));
-    const paidTotal = pays.reduce((s, p) => s + p.amountPaise, 0);
+  const studentId = await db.transaction(async (tx) => {
+    const student = await lockStudent(tx, idOrRoll);
+    const old = await installmentRows(tx, student.id);
+    const paidTotal = (await validPayments(tx, student.id)).reduce((s, p) => s + p.amountPaise, 0);
     const newTotal = plan.reduce((s, p) => s + p.amountPaise, 0);
     if (newTotal < paidTotal)
       throw invalid({
         installments: `The plan totals less than the ₹${toRupees(paidTotal).toLocaleString('en-IN')} already paid`,
       });
 
-    // Re-apply payments to the new plan, earliest installment first.
-    const rows = plan.map((p, i) => ({ ...p, seq: i + 1, paidPaise: 0 }));
-    const allocs: { paymentId: string; seq: number; amountPaise: number }[] = [];
-    for (const p of pays) {
-      let left = p.amountPaise;
-      for (const r of rows) {
-        if (!left) break;
-        const take = Math.min(left, r.amountPaise - r.paidPaise);
-        if (take <= 0) continue;
-        r.paidPaise += take;
-        left -= take;
-        allocs.push({ paymentId: p.id, seq: r.seq, amountPaise: take });
-      }
-    }
-
-    // Rewrite: clear links, reuse existing rows in order, add or remove the difference.
+    // Write the new plan with nothing paid, then apply the receipts to it.
     if (old.length)
       await tx.delete(paymentAllocations).where(
         inArray(
@@ -407,7 +543,16 @@ export async function updatePlan(
           old.map((o) => o.id),
         ),
       );
-    const surplus = old.slice(rows.length);
+    for (const [n, row] of plan.entries()) {
+      const existing = old[n];
+      if (existing)
+        await tx
+          .update(feeInstallments)
+          .set({ ...row, seq: n + 1, paidPaise: 0 })
+          .where(eq(feeInstallments.id, existing.id));
+      else await tx.insert(feeInstallments).values({ ...row, seq: n + 1, studentId: student.id });
+    }
+    const surplus = old.slice(plan.length);
     if (surplus.length)
       await tx.delete(feeInstallments).where(
         inArray(
@@ -415,31 +560,7 @@ export async function updatePlan(
           surplus.map((o) => o.id),
         ),
       );
-    const idBySeq = new Map<number, string>();
-    for (const r of rows) {
-      const existing = old[r.seq - 1];
-      if (existing) {
-        await tx
-          .update(feeInstallments)
-          .set({ dueDate: r.dueDate, amountPaise: r.amountPaise, paidPaise: r.paidPaise })
-          .where(eq(feeInstallments.id, existing.id));
-        idBySeq.set(r.seq, existing.id);
-      } else {
-        const [n] = await tx
-          .insert(feeInstallments)
-          .values({ studentId: student.id, ...r })
-          .returning({ id: feeInstallments.id });
-        idBySeq.set(r.seq, n!.id);
-      }
-    }
-    if (allocs.length)
-      await tx.insert(paymentAllocations).values(
-        allocs.map((x) => ({
-          paymentId: x.paymentId,
-          installmentId: idBySeq.get(x.seq)!,
-          amountPaise: x.amountPaise,
-        })),
-      );
+    await reapplyPayments(tx, student.id);
     await audit(
       tx,
       a,
@@ -450,8 +571,9 @@ export async function updatePlan(
         after: data.installments,
       },
     );
+    return student.id;
   });
-  return ledger(db, a, student.id);
+  return ledger(db, a, studentId);
 }
 
 export async function installmentList(db: DbOrTx, studentId: string): Promise<Installment[]> {

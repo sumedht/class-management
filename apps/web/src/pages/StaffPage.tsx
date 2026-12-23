@@ -25,7 +25,7 @@ import {
 
 const PERMISSIONS: [string, boolean, string | boolean, string | boolean][] = [
   ['Students & batches', true, 'Own batches', 'Own batches'],
-  ['Attendance + WhatsApp alerts', true, true, true],
+  ['Attendance', true, true, true],
   ['Tests & results', true, true, false],
   ['Enquiries', true, false, true],
   ['Fees, dues & receipts', true, false, false],
@@ -221,8 +221,8 @@ export function StaffPage() {
           }
         >
           <p className="text-sm text-muted">
-            Give this PIN to {pin.name} in person. It is shown only once; they should change it
-            after signing in.
+            Give this PIN to {pin.name} in person. It is shown only once. Their old PIN no longer
+            works, and they are signed out everywhere. To change it again, use Reset PIN.
           </p>
           <div className="num mt-4 text-center text-4xl font-semibold tracking-[0.5em] text-brand">
             {pin.pin}

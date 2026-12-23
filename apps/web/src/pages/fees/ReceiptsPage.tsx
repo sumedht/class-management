@@ -44,7 +44,7 @@ export function ReceiptsPage() {
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search receipt no or student"
+              placeholder="Search receipt, student or roll no"
               className="pl-9"
             />
           </div>
@@ -89,6 +89,11 @@ export function ReceiptsPage() {
                   </Link>
                 </li>
               ))}
+              {list.data.length >= 500 && (
+                <li className="p-3 text-center text-xs text-muted">
+                  Showing the latest 500. Search to find older receipts.
+                </li>
+              )}
             </ul>
           )}
         </Card>
@@ -230,6 +235,7 @@ function ReceiptCard({ r }: { r: Receipt }) {
       {r.voided && (
         <div className="mt-3">
           <Badge tone="bad">This receipt was voided</Badge>
+          {r.voidReason && <p className="mt-1 text-xs text-muted">Reason: {r.voidReason}</p>}
         </div>
       )}
     </Card>

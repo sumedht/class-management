@@ -105,7 +105,7 @@ export function FinancePage() {
               }
             />
           </div>
-          <div className="grid gap-4 lg:grid-cols-[1fr_1.6fr]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.6fr]">
             <Card className="p-4">
               <div className="font-semibold">Where the money went</div>
               <div className="mb-3 text-xs text-muted">
@@ -209,7 +209,7 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
     defaultValues: {
       description: '',
       category: 'Misc',
-      amount: '' as unknown as number,
+      amount: '',
       date: new Date().toLocaleDateString('en-CA'),
       mode: 'UPI',
       paid: true,
@@ -269,7 +269,6 @@ function AddExpenseModal({ onClose }: { onClose: () => void }) {
         <Field label="Amount (₹) *" htmlFor="amount" error={errors.amount?.message}>
           <Input
             id="amount"
-            type="number"
             inputMode="numeric"
             className="num"
             invalid={!!errors.amount}

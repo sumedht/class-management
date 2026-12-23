@@ -1,13 +1,21 @@
-import { studentSchema, type Batch, type StudentForOwner, type StudentInput } from '@kc/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  studentSchema,
+  studentUpdateSchema,
+  type Batch,
+  type StudentForOwner,
+  type StudentInput,
+  type StudentUpdateInput,
+} from '@kc/shared';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { canSeeBatch, requireOwner, requireStaff, type Actor } from '../lib/auth';
 import { today } from '../lib/dates';
-import { forbidden, invalid, notFound, parse, unprocessable } from '../lib/errors';
+import { conflict, forbidden, invalid, notFound, parse, unprocessable } from '../lib/errors';
 import { batchScope, defaultPlan, forActor, loadStudents, studentKey } from './common';
+import { lockStudent } from './fees';
 
-const { students, batches, guardians, studentGuardians, feeInstallments } = schema;
+const { students, batches, guardians, studentGuardians, feeInstallments, payments } = schema;
 
 export async function listBatches(db: DbOrTx, actor: Actor | null): Promise<Batch[]> {
   const a = requireStaff(actor);
@@ -36,7 +44,7 @@ export async function listBatches(db: DbOrTx, actor: Actor | null): Promise<Batc
 export async function listStudents(
   db: DbOrTx,
   actor: Actor | null,
-  filter: { batchId?: string; q?: string },
+  filter: { batchId?: string; q?: string; status?: string },
 ) {
   const a = requireStaff(actor);
   if (filter.batchId && !canSeeBatch(a, filter.batchId))
@@ -46,7 +54,10 @@ export async function listStudents(
   const rows = await loadStudents(
     db,
     [
-      eq(students.status, 'active'),
+      // 'left' covers everyone no longer studying here. Only the owner looks them up.
+      a.role === 'owner' && filter.status === 'left'
+        ? ne(students.status, 'active')
+        : eq(students.status, 'active'),
       filter.batchId ? eq(students.batchId, filter.batchId) : undefined,
       batchScope(a, students.batchId),
       like
@@ -117,10 +128,14 @@ async function assertRollFree(tx: DbOrTx, rollNos: string[]) {
 }
 
 async function assertBatch(tx: DbOrTx, batchId: string) {
-  const b = await tx.query.batches.findFirst({
-    where: and(eq(batches.id, batchId), isNull(batches.deletedAt)),
-  });
+  // Locked so the batch cannot be closed while a student is being put into it.
+  const [b] = await tx
+    .select()
+    .from(batches)
+    .where(and(eq(batches.id, batchId), isNull(batches.deletedAt)))
+    .for('share');
   if (!b) throw invalid({ batchId: 'Pick a batch' });
+  if (!b.isActive) throw invalid({ batchId: `${b.name} is closed. Pick another batch.` });
 }
 
 export async function createStudent(
@@ -178,4 +193,122 @@ export async function importStudents(db: DbOrTx, actor: Actor | null, rows: unkn
     return ids;
   });
   return loadStudents(db, [inArray(students.id, ids)]);
+}
+
+/* ------------------------------------------------------------------ correcting a student */
+
+/**
+ * Finds or makes the parent record for a corrected name and phone.
+ * The phone number identifies a parent: a parent with two children here is one record.
+ */
+async function moveGuardian(tx: DbOrTx, studentId: string, fullName: string, phone: string) {
+  const links = await tx
+    .select({ guardianId: studentGuardians.guardianId, phone: guardians.phone })
+    .from(studentGuardians)
+    .innerJoin(guardians, eq(guardians.id, studentGuardians.guardianId))
+    .where(and(eq(studentGuardians.studentId, studentId), eq(studentGuardians.isPrimary, true)));
+  const current = links[0];
+  if (current?.phone === phone) {
+    await tx.update(guardians).set({ fullName }).where(eq(guardians.id, current.guardianId));
+    return;
+  }
+  // A new number: link this student only, so a brother or sister keeps their own contact.
+  const [g] = await tx
+    .insert(guardians)
+    .values({ fullName, phone })
+    .onConflictDoUpdate({ target: guardians.phone, set: { fullName, updatedAt: sql`now()` } })
+    .returning({ id: guardians.id });
+  await tx.delete(studentGuardians).where(eq(studentGuardians.studentId, studentId));
+  await tx.insert(studentGuardians).values({ studentId, guardianId: g!.id });
+}
+
+const oneStudent = async (db: DbOrTx, id: string) =>
+  (await loadStudents(db, [eq(students.id, id)]))[0]!;
+
+export async function updateStudent(
+  db: DbOrTx,
+  actor: Actor | null,
+  idOrRoll: string,
+  input: StudentUpdateInput,
+): Promise<StudentForOwner> {
+  const a = requireOwner(actor);
+  const data = parse(studentUpdateSchema, input);
+  const id = await db.transaction(async (tx) => {
+    const s = await lockStudent(tx, idOrRoll);
+    const before = await oneStudent(tx, s.id);
+    if (data.batchId !== s.batchId) await assertBatch(tx, data.batchId);
+    if (
+      data.rollNo.toLowerCase() !== s.rollNo.toLowerCase() &&
+      (await assertRollFree(tx, [data.rollNo])).length
+    )
+      throw invalid({ rollNo: 'This roll number is already used' });
+    await tx
+      .update(students)
+      .set({ fullName: data.name, rollNo: data.rollNo, batchId: data.batchId })
+      .where(eq(students.id, s.id));
+    await moveGuardian(tx, s.id, data.guardianName, data.parentPhone);
+    const pick = ({ name, rollNo, batchName, guardianName, parentPhone }: StudentForOwner) => ({
+      name,
+      rollNo,
+      batchName,
+      guardianName,
+      parentPhone,
+    });
+    await audit(
+      tx,
+      a,
+      'student.update',
+      { type: 'student', id: s.id },
+      { before: pick(before), after: pick(await oneStudent(tx, s.id)) },
+    );
+    return s.id;
+  });
+  return oneStudent(db, id);
+}
+
+/** Marks a student as left (or back). Their fees, receipts and marks stay. */
+export async function setStudentStatus(
+  db: DbOrTx,
+  actor: Actor | null,
+  idOrRoll: string,
+  status: unknown,
+): Promise<StudentForOwner> {
+  const a = requireOwner(actor);
+  if (status !== 'active' && status !== 'left') throw invalid({ status: 'Choose active or left' });
+  const id = await db.transaction(async (tx) => {
+    const s = await lockStudent(tx, idOrRoll);
+    if (status === 'active') await assertBatch(tx, s.batchId);
+    await tx.update(students).set({ status }).where(eq(students.id, s.id));
+    await audit(
+      tx,
+      a,
+      'student.status',
+      { type: 'student', id: s.id },
+      { before: { status: s.status }, after: { status } },
+    );
+    return s.id;
+  });
+  return oneStudent(db, id);
+}
+
+/** For a student added by mistake. Anyone with a receipt is kept, because receipts must stay. */
+export async function deleteStudent(db: DbOrTx, actor: Actor | null, idOrRoll: string) {
+  const a = requireOwner(actor);
+  return db.transaction(async (tx) => {
+    const s = await lockStudent(tx, idOrRoll);
+    const paid = await tx.query.payments.findFirst({ where: eq(payments.studentId, s.id) });
+    if (paid)
+      throw conflict(
+        `${s.fullName} has fee receipts, which must be kept. Mark the student as left instead.`,
+      );
+    await tx.update(students).set({ deletedAt: new Date() }).where(eq(students.id, s.id));
+    await audit(
+      tx,
+      a,
+      'student.delete',
+      { type: 'student', id: s.id },
+      { before: { name: s.fullName, rollNo: s.rollNo } },
+    );
+    return { ok: true };
+  });
 }

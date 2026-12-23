@@ -1,4 +1,9 @@
-import type { DashboardData, ParentOverview, WaRecipient } from '@kc/shared';
+import {
+  REMINDERS_ENABLED,
+  type DashboardData,
+  type ParentOverview,
+  type WaRecipient,
+} from '@kc/shared';
 /** Read-mostly screens: dashboard, WhatsApp queue, parent portal. */
 import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -6,7 +11,7 @@ import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { requireOwner, requireParent, type Actor } from '../lib/auth';
 import { monthStart, today } from '../lib/dates';
-import { notFound, parse } from '../lib/errors';
+import { conflict, notFound, parse } from '../lib/errors';
 import { absentOn, recentMarks } from './attendance';
 import { LOW_ATTENDANCE_PCT, duesOf, installmentsFor, loadStudents, toPublic } from './common';
 import {
@@ -38,6 +43,10 @@ export async function dashboard(db: DbOrTx, actor: Actor | null): Promise<Dashbo
   };
 }
 
+const assertRemindersOn = () => {
+  if (!REMINDERS_ENABLED) throw conflict('WhatsApp reminders are paused. No parent is messaged.');
+};
+
 const queueSchema = z.object({
   kind: z.enum(['absent', 'fees', 'attendance']),
   ids: z.array(z.string().uuid()).max(500).optional(),
@@ -50,6 +59,7 @@ export async function whatsappQueue(
   input: unknown,
 ): Promise<WaRecipient[]> {
   requireOwner(actor);
+  assertRemindersOn();
   const { kind, ids } = parse(queueSchema, input);
   let list = await loadStudents(db, [
     eq(students.status, 'active'),
@@ -87,6 +97,7 @@ const logSchema = z.object({ studentId: z.string().uuid(), kind: z.string().min(
 /** Records that the owner opened WhatsApp for a parent (the wa.me flow sends nothing itself). */
 export async function logWhatsappSend(db: DbOrTx, actor: Actor | null, input: unknown) {
   const a = requireOwner(actor);
+  assertRemindersOn();
   const { studentId, kind } = parse(logSchema, input);
   await audit(db, a, 'wa.manual_send', { type: 'student', id: studentId }, { after: { kind } });
   return { studentId, kind, at: new Date().toISOString() };
@@ -97,7 +108,8 @@ export async function parentOverview(db: DbOrTx, actor: Actor | null): Promise<P
   const [s] = await loadStudents(db, [eq(students.id, a.studentId)]);
   if (!s) throw notFound('Student');
   const tests = (await loadTests(db, [eq(schema.tests.batchId, s.batchId)])).map((t) => {
-    const marks = t.rows.find((r) => r.studentId === s.id)?.marks ?? null;
+    const own = t.rows.find((r) => r.studentId === s.id);
+    const marks = own?.marks ?? null;
     const scored = t.rows.filter((r) => r.marks !== null).map((r) => r.marks as number);
     return {
       id: t.id,
@@ -106,6 +118,7 @@ export async function parentOverview(db: DbOrTx, actor: Actor | null): Promise<P
       date: t.date,
       maxMarks: t.maxMarks,
       marks,
+      absent: own?.absent ?? false,
       rank: marks === null ? null : scored.filter((m) => m > marks).length + 1,
       of: scored.length,
       avg: scored.length ? scored.reduce((x, y) => x + y, 0) / scored.length : 0,

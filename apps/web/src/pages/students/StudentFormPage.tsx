@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
-import { type StudentInput, studentSchema } from '@kc/shared';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { type StudentInput, studentSchema, nextRollNo } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import {
@@ -28,6 +28,8 @@ export function StudentFormPage() {
     register,
     handleSubmit,
     setError,
+    setValue,
+    getValues,
     formState: { errors, isDirty },
   } = useForm<StudentInput>({
     resolver: zodResolver(studentSchema),
@@ -37,16 +39,28 @@ export function StudentFormPage() {
       rollNo: '',
       guardianName: prefill.parent ?? '',
       parentPhone: prefill.phone ?? '',
-      totalFee: 90000,
+      totalFee: '',
       whatsappConsent: false,
     },
   });
 
+  const allBatches = useQuery({ queryKey: ['batches', 'all'], queryFn: api.batches.all });
+  const rollNos = useQuery({ queryKey: ['roll-numbers'], queryFn: api.students.rollNumbers });
+  /** Fills the next free roll number for the batch, unless the owner typed their own. */
+  const [suggested, setSuggested] = useState('');
+  const suggestRoll = (batchId: string) => {
+    const prefix = allBatches.data?.find((b) => b.id === batchId)?.rollPrefix;
+    if (!prefix || !rollNos.data || (getValues('rollNo') && getValues('rollNo') !== suggested))
+      return;
+    const next = nextRollNo(prefix, rollNos.data);
+    setSuggested(next);
+    setValue('rollNo', next, { shouldValidate: !!errors.rollNo });
+  };
+
   const save = useMutation({
     mutationFn: api.students.create,
     onSuccess: (s) => {
-      qc.invalidateQueries({ queryKey: ['students'] });
-      qc.invalidateQueries({ queryKey: ['batches'] });
+      qc.invalidateQueries();
       toast('Student added', { sub: `${s.name} · ${s.rollNo}` });
       navigate({ to: '/students/$studentId', params: { studentId: s.id } });
     },
@@ -72,7 +86,13 @@ export function StudentFormPage() {
             <Input id="name" invalid={!!errors.name} {...register('name')} />
           </Field>
           <Field label="Batch *" htmlFor="batchId" error={errors.batchId?.message}>
-            <Select id="batchId" invalid={!!errors.batchId} {...register('batchId')}>
+            <Select
+              id="batchId"
+              invalid={!!errors.batchId}
+              {...register('batchId', {
+                onChange: (e: { target: { value: string } }) => suggestRoll(e.target.value),
+              })}
+            >
               <option value="">Pick a batch</option>
               {batches.data?.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -80,6 +100,14 @@ export function StudentFormPage() {
                 </option>
               ))}
             </Select>
+            {batches.data?.length === 0 && (
+              <p className="mt-1 text-xs text-warn">
+                There are no batches yet.{' '}
+                <Link to="/batches" className="font-semibold underline">
+                  Add a batch first
+                </Link>
+              </p>
+            )}
           </Field>
           <Field
             label="Roll number *"
@@ -94,10 +122,15 @@ export function StudentFormPage() {
               {...register('rollNo')}
             />
           </Field>
-          <Field label="Total course fee (₹) *" htmlFor="totalFee" error={errors.totalFee?.message}>
+          <Field
+            label="Total course fee (₹) *"
+            htmlFor="totalFee"
+            error={errors.totalFee?.message}
+            hint="Split into 3 installments: today, then every 90 days. Change them in the ledger."
+          >
             <Input
               id="totalFee"
-              type="number"
+              placeholder="90,000"
               inputMode="numeric"
               className="num"
               invalid={!!errors.totalFee}

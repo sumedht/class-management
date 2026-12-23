@@ -92,6 +92,23 @@ export const sessions = pgTable(
   ],
 );
 
+/** One-time links emailed to the owner to set a new password. */
+export const passwordResets = pgTable(
+  'password_resets',
+  {
+    id: id(),
+    staffUserId: uuid('staff_user_id')
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: 'cascade' }),
+    /** sha256 of the token, hex. The token is only ever in the email. */
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+  },
+  (t) => [index('password_resets_staff').on(t.staffUserId, t.createdAt)],
+);
+
 export const auditLogs = pgTable(
   'audit_logs',
   {
@@ -280,6 +297,8 @@ export const payments = pgTable(
     receiptNo: text('receipt_no').notNull().unique(),
     /** Snapshot for the printed receipt: which installments this paid, and totals after it. */
     installmentLabel: text('installment_label').notNull(),
+    /** The student's batch when they paid, so a later batch change does not move the money. */
+    batchId: uuid('batch_id').references(() => batches.id),
     totalFeePaise: paise('total_fee_paise').notNull(),
     paidToDatePaise: paise('paid_to_date_paise').notNull(),
     recordedBy: uuid('recorded_by')

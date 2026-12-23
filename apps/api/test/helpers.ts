@@ -3,11 +3,13 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { createDb } from '../src/db/client';
+import type { Mailer } from '../src/lib/mail';
+import { today } from '../src/lib/dates';
 
 process.loadEnvFile?.('.env');
 
 /** Starts the app against the test database for one test file. */
-export function useApp() {
+export function useApp(mailer: Mailer | null = null) {
   const ctx = {} as { app: FastifyInstance; db: ReturnType<typeof createDb>['db'] };
   let close: () => Promise<void>;
   beforeAll(async () => {
@@ -16,9 +18,9 @@ export function useApp() {
       NODE_ENV: 'test',
       DATABASE_URL: process.env.TEST_DATABASE_URL,
     });
-    const { db, client } = createDb(config.DATABASE_URL, 4);
+    const { db, client } = createDb(config.DATABASE_URL, 8);
     ctx.db = db;
-    ctx.app = await buildApp(config, db);
+    ctx.app = await buildApp(config, db, mailer);
     close = async () => {
       await ctx.app.close();
       await client.end();
@@ -69,6 +71,53 @@ export function client(app: FastifyInstance, cookie?: string) {
       call('POST', url, body, headers),
     put: (url: string, body: unknown) => call('PUT', url, body),
     patch: (url: string, body: unknown) => call('PATCH', url, body),
+    del: (url: string) => call('DELETE', url),
     call,
   };
 }
+
+export type Client = Awaited<ReturnType<typeof signIn>>;
+
+let n = 0;
+const next = () => `${Date.now().toString(36).slice(-5)}${(n++).toString(36)}`.toUpperCase();
+
+export async function newBatch(owner: Client, over: Record<string, unknown> = {}) {
+  const id = next();
+  const r = await owner.post('/batches', {
+    name: `Batch ${id}`,
+    course: 'JEE',
+    academicYear: '2026-27',
+    rollPrefix: `T${id}`,
+    ...over,
+  });
+  if (r.status !== 200) throw new Error(r.raw.body);
+  return r.body as { id: string; name: string; rollPrefix: string };
+}
+
+export async function newStudent(
+  owner: Client,
+  batchId: string,
+  over: Record<string, unknown> = {},
+) {
+  const id = next();
+  const r = await owner.post('/students', {
+    name: `Student ${id}`,
+    batchId,
+    rollNo: `R-${id}`,
+    guardianName: 'Some Parent',
+    parentPhone: `9${String(Date.now() + n).slice(-9)}`,
+    totalFee: 30000,
+    whatsappConsent: false,
+    ...over,
+  });
+  if (r.status !== 200) throw new Error(r.raw.body);
+  return r.body as { id: string; name: string; rollNo: string; parentPhone: string };
+}
+
+export const payment = (amount: unknown, over: Record<string, unknown> = {}) => ({
+  amount,
+  mode: 'Cash',
+  date: today(),
+  reference: '',
+  ...over,
+});

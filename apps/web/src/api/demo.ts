@@ -16,6 +16,8 @@
 import {
   type AttendanceMark,
   type Batch,
+  type BatchDetail,
+  type BatchInput,
   type DueItem,
   type EnquiryInput,
   type EnquiryUpdateInput,
@@ -35,7 +37,9 @@ import {
   type StudentForOwner,
   type StudentInput,
   type StudentPublic,
+  type StudentUpdateInput,
   type TestInput,
+  batchSchema,
   enquirySchema,
   enquiryUpdateSchema,
   expensePaySchema,
@@ -45,6 +49,7 @@ import {
   reportQuerySchema,
   staffSchema,
   studentSchema,
+  studentUpdateSchema,
   testSchema,
 } from '@kc/shared';
 import { session } from '../auth/session';
@@ -144,7 +149,26 @@ function refreshFeeStatus(s: StudentForOwner) {
           : 'on-track';
 }
 db.students.forEach(refreshFeeStatus);
-db.batches.forEach((b) => (b.studentCount = db.students.filter((s) => s.batchId === b.id).length));
+function countStudents() {
+  for (const b of db.batches)
+    b.studentCount = db.students.filter((s) => s.batchId === b.id && s.status === 'active').length;
+}
+countStudents();
+
+const batchDetail = (b: BatchDetail): BatchDetail => ({
+  ...b,
+  canDelete:
+    !db.students.some((s) => s.batchId === b.id) && !db.tests.some((t) => t.batchId === b.id),
+});
+function validBatch(input: BatchInput, exceptId?: string) {
+  const data = validate<ReturnType<typeof batchSchema.parse>>(batchSchema, input);
+  const clash = db.batches.find((b) => b.id !== exceptId && b.rollPrefix === data.rollPrefix);
+  if (clash)
+    throw new ApiError(422, 'Please fix the highlighted fields.', {
+      rollPrefix: `Already used by "${clash.name}"`,
+    });
+  return data;
+}
 
 function validate<T>(
   schema: {
@@ -224,6 +248,14 @@ export const demoApi = {
     login,
     logout: async () => session.set(null),
     me: async () => session.get(),
+    forgotPassword: (_username: string): Promise<{ ok: boolean }> =>
+      mock(() => {
+        throw new ApiError(503, 'This is the demo. No email is sent.');
+      }),
+    resetPassword: (_token: string, _password: string): Promise<{ ok: boolean }> =>
+      mock(() => {
+        throw new ApiError(422, 'This is the demo. Passwords cannot be changed.');
+      }),
   },
 
   dashboard: () =>
@@ -253,18 +285,56 @@ export const demoApi = {
     list: () =>
       mock((): Batch[] => {
         const u = requireStaff();
-        return db.batches.filter((b) => canSeeBatch(u, b.id));
+        return db.batches.filter((b) => b.isActive && canSeeBatch(u, b.id));
+      }),
+    all: () => mock((): BatchDetail[] => (requireOwner(), db.batches.map(batchDetail))),
+    create: (input: BatchInput) =>
+      mock((): BatchDetail => {
+        requireOwner();
+        const data = validBatch(input);
+        const b = { ...data, id: 'b' + Date.now(), studentCount: 0, isActive: true };
+        db.batches.push({ ...b, canDelete: true });
+        return batchDetail(db.batches.at(-1)!);
+      }),
+    update: (id: string, input: BatchInput) =>
+      mock((): BatchDetail => {
+        requireOwner();
+        const b = db.batches.find((x) => x.id === id) ?? notFound('Batch');
+        Object.assign(b, validBatch(input, id));
+        db.students.filter((s) => s.batchId === id).forEach((s) => (s.batchName = b.name));
+        return batchDetail(b);
+      }),
+    setStatus: (id: string, isActive: boolean, finishStudents = false) =>
+      mock((): BatchDetail => {
+        requireOwner();
+        const b = db.batches.find((x) => x.id === id) ?? notFound('Batch');
+        const active = db.students.filter((s) => s.batchId === id && s.status === 'active');
+        if (!isActive && active.length && !finishStudents)
+          throw new ApiError(409, `${active.length} active students are still in this batch.`);
+        if (!isActive) active.forEach((s) => (s.status = 'left'));
+        b.isActive = isActive;
+        countStudents();
+        return batchDetail(b);
+      }),
+    remove: (id: string) =>
+      mock(() => {
+        requireOwner();
+        const b = db.batches.find((x) => x.id === id) ?? notFound('Batch');
+        if (!batchDetail(b).canDelete)
+          throw new ApiError(409, 'This batch has students or records. Close it instead.');
+        db.batches.splice(db.batches.indexOf(b), 1);
+        return { ok: true };
       }),
   },
 
   students: {
-    list: (filter: { batchId?: string; q?: string } = {}) =>
+    list: (filter: { batchId?: string; q?: string; status?: 'left' } = {}) =>
       mock((): Student[] => {
         const u = requireStaff();
         const q = filter.q?.trim().toLowerCase();
         const rows = db.students.filter(
           (s) =>
-            s.status === 'active' &&
+            s.status === (filter.status ?? 'active') &&
             canSeeBatch(u, s.batchId) &&
             (!filter.batchId || s.batchId === filter.batchId) &&
             (!q ||
@@ -306,6 +376,46 @@ export const demoApi = {
         db.attendanceHistory[s.id] = [];
         batch.studentCount++;
         return s;
+      }),
+    update: (id: string, input: StudentUpdateInput) =>
+      mock(() => {
+        requireOwner();
+        const s = db.students.find((x) => x.id === id) ?? notFound('Student');
+        const data = validate<ReturnType<typeof studentUpdateSchema.parse>>(
+          studentUpdateSchema,
+          input,
+        );
+        if (
+          db.students.some((x) => x !== s && x.rollNo.toLowerCase() === data.rollNo.toLowerCase())
+        )
+          throw new ApiError(422, 'Please fix the highlighted fields.', {
+            rollNo: 'This roll number is already used',
+          });
+        const batch = db.batches.find((b) => b.id === data.batchId) ?? notFound('Batch');
+        Object.assign(s, data, { batchName: batch.name });
+        countStudents();
+        return s;
+      }),
+    setStatus: (id: string, status: 'active' | 'left') =>
+      mock(() => {
+        requireOwner();
+        const s = db.students.find((x) => x.id === id) ?? notFound('Student');
+        s.status = status;
+        countStudents();
+        return s;
+      }),
+    remove: (id: string) =>
+      mock(() => {
+        requireOwner();
+        const s = db.students.find((x) => x.id === id) ?? notFound('Student');
+        if (s.paid > 0 || db.receipts.some((r) => r.studentId === id))
+          throw new ApiError(
+            409,
+            `${s.name} has fee receipts, which must be kept. Mark the student as left instead.`,
+          );
+        db.students.splice(db.students.indexOf(s), 1);
+        countStudents();
+        return { ok: true };
       }),
     /** Bulk import: validates every row, saves nothing unless all rows are fine. */
     importRows: (rows: StudentInput[]) =>
@@ -419,7 +529,8 @@ export const demoApi = {
     summary: () =>
       mock(() => {
         requireOwner();
-        const dues = db.students.flatMap(duesFor);
+        const dues = db.students.filter((s) => s.status === 'active').flatMap(duesFor);
+        const left = db.students.filter((s) => s.status === 'left' && s.paid < s.totalFee);
         const overdue = dues.filter((d) => d.daysOverdue > 0);
         const soon = dues.filter((d) => d.daysOverdue <= 0 && d.daysOverdue >= -7);
         return {
@@ -430,7 +541,9 @@ export const demoApi = {
           dueSoonCount: soon.length,
           collectedMonth: db.receipts.filter((r) => !r.voided).reduce((a, r) => a + r.amount, 0),
           paymentsMonth: db.receipts.filter((r) => !r.voided).length,
-          outstandingYear: dues.reduce((a, d) => a + d.amount, 0),
+          outstanding: dues.reduce((a, d) => a + d.amount, 0),
+          leftOwing: left.reduce((a, s) => a + s.totalFee - s.paid, 0),
+          leftOwingStudents: left.length,
         };
       }),
     dues: (tab: 'overdue' | 'soon' | 'paid', filter: { batchId?: string; q?: string } = {}) =>
@@ -457,7 +570,7 @@ export const demoApi = {
               amount: r.amount,
               daysOverdue: 0,
             }));
-        const dues = studs.flatMap(duesFor);
+        const dues = studs.filter((s) => s.status === 'active').flatMap(duesFor);
         return tab === 'overdue'
           ? dues.filter((d) => d.daysOverdue > 0).sort((a, b) => b.daysOverdue - a.daysOverdue)
           : dues
@@ -564,6 +677,7 @@ export const demoApi = {
         const r = db.receipts.find((x) => x.no === no) ?? notFound('Receipt');
         if (r.voided) throw new ApiError(409, 'This receipt is already void.');
         r.voided = true;
+        r.voidReason = reason.trim();
         const s = db.students.find((x) => x.id === r.studentId);
         if (s) {
           s.paid -= r.amount;
@@ -598,12 +712,18 @@ export const demoApi = {
           id: 't' + (db.tests.length + 1),
           rows: db.students
             .filter((s) => s.batchId === data.batchId && s.status === 'active')
-            .map((s) => ({ studentId: s.id, name: s.name, rollNo: s.rollNo, marks: null })),
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              rollNo: s.rollNo,
+              marks: null,
+              absent: false,
+            })),
         };
         db.tests.unshift(t);
         return t;
       }),
-    saveMarks: (id: string, marks: Record<string, number | null>) =>
+    saveMarks: (id: string, marks: Record<string, number | null>, cleared: string[] = []) =>
       mock(() => {
         const u = requireStaff();
         const t = db.tests.find((x) => x.id === id) ?? notFound('Test');
@@ -613,8 +733,10 @@ export const demoApi = {
           if (m !== null && (m < 0 || m > t.maxMarks))
             throw new ApiError(422, `Marks must be between 0 and ${t.maxMarks}.`);
           const row = t.rows.find((r) => r.studentId === sid);
-          if (row) row.marks = m;
+          if (row) Object.assign(row, { marks: m, absent: m === null });
         }
+        for (const row of t.rows)
+          if (cleared.includes(row.studentId)) Object.assign(row, { marks: null, absent: false });
         return structuredClone(t);
       }),
   },
@@ -754,7 +876,9 @@ export const demoApi = {
         const tests = db.tests
           .filter((t) => t.batchId === s.batchId)
           .map((t) => {
-            const marks = t.rows.find((r) => r.studentId === s.id)?.marks ?? null;
+            const own = t.rows.find((r) => r.studentId === s.id);
+            const marks = own?.marks ?? null;
+            const absent = own?.absent ?? false;
             const scored = t.rows.filter((r) => r.marks !== null).map((r) => r.marks as number);
             const rank = marks === null ? null : scored.filter((m) => m > marks).length + 1;
             const avg = scored.length ? scored.reduce((a, b) => a + b, 0) / scored.length : 0;
@@ -765,6 +889,7 @@ export const demoApi = {
               date: t.date,
               maxMarks: t.maxMarks,
               marks,
+              absent,
               rank,
               of: scored.length,
               avg,

@@ -155,16 +155,14 @@ export async function monthlyAttendance(
   assertBatch(a, batchId);
   const from = monthStart(today());
   const to = addDays(addMonths(from, 1), -1);
-  const [held] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(sessions)
-    .where(and(eq(sessions.batchId, batchId), between(sessions.classDate, from, to)));
   const list = await loadStudents(db, activeIn(batchId));
   const h = await history(db, batchId, from, to);
-  const n = held?.n ?? 0;
   return list
     .map((s) => {
-      const present = (h.get(s.id) ?? []).filter((x) => x.mark !== 'A').length;
+      // Only classes this student was marked in: joining mid-month is not absence.
+      const own = h.get(s.id) ?? [];
+      const n = own.length;
+      const present = own.filter((x) => x.mark !== 'A').length;
       return {
         student: toPublic(s),
         present,

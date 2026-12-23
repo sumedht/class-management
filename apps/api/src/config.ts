@@ -24,6 +24,22 @@ const schema = z.object({
         .filter(Boolean),
     ),
   TRUST_PROXY: bool,
+  /** Address people open, e.g. https://admin.example.com. Used in the password reset email. */
+  PUBLIC_URL: z
+    .string()
+    .url('PUBLIC_URL must be a full address such as https://admin.example.com')
+    .default('http://localhost:5173')
+    .transform((v) => v.replace(/\/+$/, '')),
+  /** Mailbox that receives the owner's password reset links. Empty: the feature is off. */
+  OWNER_EMAIL: z.union([z.literal(''), z.string().email()]).default(''),
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().default(''),
+  /** For Gmail: an app password. Google shows it with spaces, which are removed here. */
+  SMTP_PASS: z
+    .string()
+    .default('')
+    .transform((v) => v.replace(/\s/g, '')),
   /** Run the background job worker (pg-boss) in this process. */
   RUN_JOBS: z
     .enum(['true', 'false'])

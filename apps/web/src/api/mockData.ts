@@ -4,7 +4,7 @@
  */
 import type {
   AttendanceMark,
-  Batch,
+  BatchDetail,
   Enquiry,
   Expense,
   Receipt,
@@ -37,11 +37,40 @@ function seeded(seed: number) {
   };
 }
 
-export const batches: Batch[] = [
-  { id: 'b11a', name: '11th Batch A', course: 'JEE Foundation', studentCount: 0 },
-  { id: 'b11b', name: '11th Batch B', course: 'JEE Foundation', studentCount: 0 },
-  { id: 'b12a', name: '12th Batch A', course: 'JEE & Boards', studentCount: 0 },
-  { id: 'b12b', name: '12th Batch B', course: 'CET & Boards', studentCount: 0 },
+const OPEN = { academicYear: '2026-27', isActive: true, canDelete: false };
+export const batches: BatchDetail[] = [
+  {
+    id: 'b11a',
+    name: '11th Batch A',
+    course: 'JEE Foundation',
+    studentCount: 0,
+    ...OPEN,
+    rollPrefix: 'KC11A',
+  },
+  {
+    id: 'b11b',
+    name: '11th Batch B',
+    course: 'JEE Foundation',
+    studentCount: 0,
+    ...OPEN,
+    rollPrefix: 'KC11B',
+  },
+  {
+    id: 'b12a',
+    name: '12th Batch A',
+    course: 'JEE & Boards',
+    studentCount: 0,
+    ...OPEN,
+    rollPrefix: 'KC12A',
+  },
+  {
+    id: 'b12b',
+    name: '12th Batch B',
+    course: 'CET & Boards',
+    studentCount: 0,
+    ...OPEN,
+    rollPrefix: 'KC12B',
+  },
 ];
 
 const NAMES: Record<string, string[]> = {
@@ -168,6 +197,7 @@ export const tests: Test[] = [
           s.name === 'Siddharth More'
             ? null
             : ([45, 48, 21, 44, 33, 36, null, 41, 38, 29, 31][i] ?? null),
+        absent: s.name === 'Siddharth More',
       })),
   },
   {
@@ -184,6 +214,7 @@ export const tests: Test[] = [
         name: s.name,
         rollNo: s.rollNo,
         marks: 30 + ((i * 7) % 19),
+        absent: false,
       })),
   },
 ];

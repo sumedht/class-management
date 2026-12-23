@@ -142,7 +142,9 @@ export function ParentPortalPage() {
                     <div className="num mt-1 text-2xl font-semibold">
                       {latest
                         ? latest.marks === null
-                          ? 'Absent'
+                          ? latest.absent
+                            ? 'Absent'
+                            : '–'
                           : `${latest.marks} / ${latest.maxMarks}`
                         : '–'}
                     </div>
@@ -215,7 +217,11 @@ export function ParentPortalPage() {
                           <span className="flex-1">{t.name}</span>
                           <span className="hidden text-muted sm:block">{t.subject}</span>
                           <span className="num font-semibold">
-                            {t.marks === null ? 'Absent' : `${t.marks} / ${t.maxMarks}`}
+                            {t.marks === null
+                              ? t.absent
+                                ? 'Absent'
+                                : '–'
+                              : `${t.marks} / ${t.maxMarks}`}
                           </span>
                           <span className="num w-16 text-right text-muted">
                             {t.rank ? `${t.rank} / ${t.of}` : ''}

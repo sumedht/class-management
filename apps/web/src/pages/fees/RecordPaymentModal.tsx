@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { FileText, IndianRupee } from 'lucide-react';
-import { PAYMENT_MODES, type PaymentInput, formatINR, paymentSchema } from '@kc/shared';
+import { PAYMENT_MODES, type PaymentInput, formatINR, paymentSchema, rupees } from '@kc/shared';
 import { api } from '../../api/client';
 import {
   Button,
@@ -49,24 +49,24 @@ export function RecordPaymentModal({
   } = useForm<PaymentInput>({
     resolver: zodResolver(paymentSchema),
     defaultValues: {
-      amount: '' as unknown as number,
+      amount: '',
       mode: 'UPI',
       date: new Date().toLocaleDateString('en-CA'), // YYYY-MM-DD in local time
       reference: '',
-      sendWhatsapp: true,
     },
   });
   const mode = useWatch({ control, name: 'mode' });
-  const amount = Number(useWatch({ control, name: 'amount' })) || 0;
+  const typed = rupees.safeParse(useWatch({ control, name: 'amount' }));
+  const amount = typed.success ? typed.data : 0;
+  const date = useWatch({ control, name: 'date' });
+  // Late entries are allowed, but a date months back is more often a slip.
+  const oldDate = !!date && Date.now() - Date.parse(date) > 60 * 86_400_000;
 
   const save = useMutation({
     mutationFn: (v: PaymentInput) => api.fees.recordPayment(studentId, v, requestKey),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ['ledger'] });
-      qc.invalidateQueries({ queryKey: ['fees'] });
-      qc.invalidateQueries({ queryKey: ['receipts'] });
-      qc.invalidateQueries({ queryKey: ['students'] });
-      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      // A payment changes totals on almost every screen, so refresh them all.
+      qc.invalidateQueries();
       toast('Payment recorded ✓', { sub: `Receipt ${r.no} created · ${formatINR(r.amount)}` });
       onClose();
       navigate({ to: '/receipts/$receiptNo', params: { receiptNo: r.no } });
@@ -128,8 +128,8 @@ export function RecordPaymentModal({
               <IndianRupee className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
               <Input
                 id="amount"
-                type="number"
                 inputMode="numeric"
+                autoComplete="off"
                 autoFocus
                 className="num pl-9"
                 invalid={!!errors.amount}
@@ -183,7 +183,17 @@ export function RecordPaymentModal({
               />
             </Field>
           </div>
-          {amount > 0 && (
+          {oldDate && (
+            <p role="status" className="rounded-lg bg-warn-50 px-3 py-2 text-xs text-warn">
+              This date is more than 2 months ago. Check it before saving.
+            </p>
+          )}
+          {amount > balance && (
+            <p role="alert" className="text-xs text-bad">
+              This is {formatINR(amount - balance)} more than the balance of {formatINR(balance)}.
+            </p>
+          )}
+          {amount > 0 && amount <= balance && (
             <div className="rounded-xl bg-brand-50 p-3 text-sm">
               <div className="mb-2 text-xs font-semibold text-brand">
                 Applied automatically to the earliest unpaid installment
@@ -212,16 +222,10 @@ export function RecordPaymentModal({
               ))}
               <div className="mt-2 flex justify-between border-t border-brand-100 pt-2 font-semibold">
                 <span>Balance after this payment</span>
-                <span className={cx('num', amount > balance && 'text-bad')}>
-                  {formatINR(Math.max(0, balance - amount))}
-                </span>
+                <span className="num">{formatINR(balance - amount)}</span>
               </div>
             </div>
           )}
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4 accent-brand" {...register('sendWhatsapp')} />
-            Send receipt to parent on WhatsApp
-          </label>
           {formError && (
             <div role="alert" className="rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad">
               {formError}

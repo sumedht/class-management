@@ -12,6 +12,8 @@ import type {
   AttendanceRow,
   AttendanceSaveResult,
   Batch,
+  BatchDetail,
+  BatchInput,
   DashboardData,
   DueItem,
   Enquiry,
@@ -38,6 +40,7 @@ import type {
   Student,
   StudentForOwner,
   StudentInput,
+  StudentUpdateInput,
   Test,
   TestInput,
   WaRecipient,
@@ -111,6 +114,7 @@ const post = <T>(path: string, body?: unknown, headers?: Record<string, string>)
   http<T>('POST', path, { body: body ?? {}, headers });
 const put = <T>(path: string, body: unknown) => http<T>('PUT', path, { body });
 const patch = <T>(path: string, body: unknown) => http<T>('PATCH', path, { body });
+const del = <T>(path: string) => http<T>('DELETE', path);
 const enc = encodeURIComponent;
 
 /* --------------------------------------------------------------- auth */
@@ -147,18 +151,40 @@ async function me(): Promise<SessionUser | null> {
 /* --------------------------------------------------------------- api */
 
 const realApi = {
-  auth: { login, logout, me },
+  auth: {
+    login,
+    logout,
+    me,
+    /** Emails the owner a reset link. The answer is the same whether or not the username exists. */
+    forgotPassword: (username: string) =>
+      post<{ ok: boolean }>('/auth/forgot-password', { username }),
+    resetPassword: (token: string, password: string) =>
+      post<{ ok: boolean }>('/auth/reset-password', { token, password }),
+  },
 
   dashboard: () => get<DashboardData>('/dashboard'),
 
   batches: {
     list: () => get<Batch[]>('/batches'),
+    /** Owner only: every batch, closed ones included. */
+    all: () => get<BatchDetail[]>('/batches/all'),
+    create: (input: BatchInput) => post<BatchDetail>('/batches', input),
+    update: (id: string, input: BatchInput) => patch<BatchDetail>(`/batches/${enc(id)}`, input),
+    setStatus: (id: string, isActive: boolean, finishStudents = false) =>
+      post<BatchDetail>(`/batches/${enc(id)}/status`, { isActive, finishStudents }),
+    remove: (id: string) => del<{ ok: boolean }>(`/batches/${enc(id)}`),
   },
 
   students: {
-    list: (filter: { batchId?: string; q?: string } = {}) => get<Student[]>('/students', filter),
+    list: (filter: { batchId?: string; q?: string; status?: 'left' } = {}) =>
+      get<Student[]>('/students', filter),
     get: (id: string) => get<Student>(`/students/${enc(id)}`),
     create: (input: StudentInput) => post<StudentForOwner>('/students', input),
+    update: (id: string, input: StudentUpdateInput) =>
+      patch<StudentForOwner>(`/students/${enc(id)}`, input),
+    setStatus: (id: string, status: 'active' | 'left') =>
+      post<StudentForOwner>(`/students/${enc(id)}/status`, { status }),
+    remove: (id: string) => del<{ ok: boolean }>(`/students/${enc(id)}`),
     /** Bulk import: the server validates every row and saves nothing unless all rows are fine. */
     importRows: (rows: StudentInput[]) => post<StudentForOwner[]>('/students/import', { rows }),
     /** Every roll number in use, for the bulk paste duplicate check. Owner only. */
@@ -207,8 +233,9 @@ const realApi = {
     list: () => get<Test[]>('/tests'),
     get: (id: string) => get<Test>(`/tests/${enc(id)}`),
     create: (input: TestInput) => post<Test>('/tests', input),
-    saveMarks: (id: string, marks: Record<string, number | null>) =>
-      put<Test>(`/tests/${enc(id)}/scores`, { marks }),
+    /** `marks`: null = absent. `cleared`: students whose saved mark is removed. */
+    saveMarks: (id: string, marks: Record<string, number | null>, cleared: string[] = []) =>
+      put<Test>(`/tests/${enc(id)}/scores`, { marks, cleared }),
   },
 
   enquiries: {

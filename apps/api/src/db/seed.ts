@@ -274,7 +274,6 @@ export async function seed(db: Db) {
       mode: p.mode,
       date: p.date,
       reference: p.mode === 'Cash' || p.mode === 'UPI' ? '' : `REF${4500 + i}`,
-      sendWhatsapp: false,
     });
 
   // Attendance for the last 14 class days
