@@ -208,7 +208,7 @@ export function buildDemoReport(
           batch: db.batches.find((b) => b.id === t.batchId)?.name ?? '',
           rollNo: r.rollNo,
           student: r.name,
-          marks: r.marks === null ? 'Absent' : r.marks,
+          marks: r.marks ?? (r.absent ? 'Absent' : 'Not entered'),
           max: t.maxMarks,
           rank: r.marks === null ? null : scored.filter((m) => m > r.marks!).length + 1,
         }));

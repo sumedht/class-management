@@ -53,7 +53,7 @@ export function TestsPage() {
         ) : (
           <ul className="divide-y divide-line">
             {tests.data.map((t) => {
-              const entered = t.rows.filter((r) => r.marks !== null).length;
+              const entered = t.rows.filter((r) => r.marks !== null || r.absent).length;
               return (
                 <li key={t.id}>
                   <Link

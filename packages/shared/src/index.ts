@@ -18,16 +18,49 @@ export const indianMobile = z
   .transform((v) => v.replace(/[\s-]/g, '').replace(/^\+?91(?=\d{10}$)/, ''))
   .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number starting with 6-9'));
 
-export const rupees = z.coerce
-  .number({ error: 'Enter an amount' })
-  .int('Use whole rupees')
-  .positive('Amount must be more than ₹0')
-  .max(10_000_000, 'Amount looks too large');
+/**
+ * Whole rupees. Accepts a number, or text the way people type or copy it from Excel:
+ * "90000", "90,000", "₹90,000", "90000.00". Anything else ("1e5", "90k") is refused, never guessed.
+ */
+export const rupees = z
+  .union([
+    z.number(),
+    z
+      .string()
+      .transform((v) => v.replace(/^\s*(₹|rs\.?)/i, '').replace(/[\s,]/g, ''))
+      .transform((v) => (/^-?\d+(\.\d+)?$/.test(v) ? Number(v) : NaN)),
+  ])
+  .pipe(
+    z
+      .number({ error: 'Enter an amount' })
+      .int('Use whole rupees')
+      .positive('Amount must be more than ₹0')
+      .max(10_000_000, 'Amount looks too large'),
+  );
 
 const requiredText = (label: string, max = 80) =>
   z.string().trim().min(1, `${label} is required`).max(max, `${label} is too long`);
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date');
+/** A real calendar day. Years outside 2010-2100 are typing slips such as 0026. */
+export const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date')
+  .refine((v) => {
+    const d = new Date(v + 'T00:00:00Z');
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, 'This date does not exist')
+  .refine((v) => v >= '2010-01-01' && v <= '2100-12-31', 'Check the year');
+
+/* ------------------------------------------------------------------ */
+/* Switches                                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * WhatsApp reminders to parents (absence, fees, low attendance). OFF: the screens show no
+ * reminder buttons and the server refuses to build a reminder list, so nobody can be messaged.
+ * Turn on only when the owner asks for it.
+ */
+export const REMINDERS_ENABLED: boolean = false;
 
 /* ------------------------------------------------------------------ */
 /* Forms (shared with the future API so both sides validate the same) */
@@ -43,13 +76,51 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export const studentSchema = z.object({
   name: requiredText('Student name'),
   batchId: z.string().min(1, 'Pick a batch'),
-  rollNo: requiredText('Roll number', 20),
+  // The form shows it in capitals, so it is saved in capitals.
+  rollNo: requiredText('Roll number', 20).transform((v) => v.toUpperCase()),
   guardianName: requiredText('Parent name'),
   parentPhone: indianMobile,
   totalFee: rupees,
   whatsappConsent: z.boolean(),
 });
 export type StudentInput = z.input<typeof studentSchema>;
+
+/** Correcting a student. Fees change only through the installment plan and payments. */
+export const studentUpdateSchema = studentSchema.pick({
+  name: true,
+  batchId: true,
+  rollNo: true,
+  guardianName: true,
+  parentPhone: true,
+});
+export type StudentUpdateInput = z.input<typeof studentUpdateSchema>;
+
+export const batchSchema = z.object({
+  name: requiredText('Batch name', 60),
+  course: requiredText('Course', 60),
+  academicYear: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, 'Write the year like 2026-27')
+    .refine((v) => (Number(v.slice(0, 4)) + 1) % 100 === Number(v.slice(5)), {
+      message: 'Write the year like 2026-27',
+    }),
+  rollPrefix: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .pipe(z.string().regex(/^[A-Z0-9]{2,12}$/, 'Use 2-12 letters and digits, e.g. KC11A')),
+});
+export type BatchInput = z.input<typeof batchSchema>;
+
+export const newPasswordSchema = z
+  .string()
+  .min(8, 'Use at least 8 characters')
+  .max(100, 'Password is too long');
+export const resetPasswordSchema = z.object({
+  token: z.string().min(20, 'This link is not valid').max(200, 'This link is not valid'),
+  password: newPasswordSchema,
+});
 
 export const PAYMENT_MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
@@ -60,7 +131,6 @@ export const paymentSchema = z
     mode: z.enum(PAYMENT_MODES),
     date: isoDate,
     reference: z.string().trim().max(40, 'Reference is too long'),
-    sendWhatsapp: z.boolean(),
   })
   .refine((p) => p.mode === 'Cash' || p.mode === 'UPI' || p.reference.length > 0, {
     path: ['reference'],
@@ -177,7 +247,17 @@ export interface Batch {
   id: string;
   name: string;
   course: string;
+  /** Active students. */
   studentCount: number;
+}
+
+/** What the owner's Batches screen shows, closed batches included. */
+export interface BatchDetail extends Batch {
+  academicYear: string;
+  rollPrefix: string;
+  isActive: boolean;
+  /** Nothing was ever recorded for it, so it can be deleted. */
+  canDelete: boolean;
 }
 
 /** Fields a teacher may see. */
@@ -239,13 +319,16 @@ export interface Receipt {
   totalFee: number;
   paidToDate: number;
   voided?: boolean;
+  voidReason?: string;
 }
 
 export interface TestResultRow {
   studentId: string;
   name: string;
   rollNo: string;
-  marks: number | null; // null = absent
+  /** null when absent or not entered yet; `absent` tells which. */
+  marks: number | null;
+  absent: boolean;
 }
 
 export interface Test {
@@ -348,7 +431,11 @@ export interface FeeSummary {
   dueSoonCount: number;
   collectedMonth: number;
   paymentsMonth: number;
-  outstandingYear: number;
+  /** Everything active students still owe, whatever the due date. */
+  outstanding: number;
+  /** Still owed by students marked as left. Not part of the other totals. */
+  leftOwing: number;
+  leftOwingStudents: number;
 }
 
 export interface Ledger {
@@ -481,6 +568,7 @@ export interface ParentTestResult {
   date: string;
   maxMarks: number;
   marks: number | null;
+  absent: boolean;
   rank: number | null;
   of: number;
   avg: number;
@@ -507,3 +595,13 @@ export const formatINR = (n: number) =>
   (n < 0 ? '-₹' : '₹') + Math.abs(Math.round(n)).toLocaleString('en-IN');
 
 export const formatLakh = (n: number) => '₹' + (n / 100_000).toFixed(2).replace(/\.?0+$/, '') + 'L';
+
+/** The number after the highest one in use for this prefix: KC11A-011 → KC11A-012. */
+export function nextRollNo(prefix: string, used: string[]) {
+  const start = `${prefix.toUpperCase()}-`;
+  const last = used.reduce((max, r) => {
+    const m = r.toUpperCase().startsWith(start) && /^\d+$/.exec(r.slice(start.length));
+    return m ? Math.max(max, Number(m[0])) : max;
+  }, 0);
+  return start + String(last + 1).padStart(3, '0');
+}

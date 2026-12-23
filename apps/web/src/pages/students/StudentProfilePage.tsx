@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { MessageCircle, Phone, Wallet } from 'lucide-react';
-import { formatINR, hasFeeFields } from '@kc/shared';
+import { MessageCircle, Pencil, Phone, Wallet } from 'lucide-react';
+import { REMINDERS_ENABLED, formatINR, hasFeeFields } from '@kc/shared';
 import { api } from '../../api/client';
 import { useSession } from '../../auth/useSession';
 import { Page } from '../../components/AppShell';
@@ -36,8 +36,8 @@ export function StudentProfilePage() {
 
   const s = student.data;
   const results = (tests.data ?? [])
-    .filter((t) => t.batchId === s.batchId)
-    .map((t) => ({ t, row: t.rows.find((r) => r.studentId === s.id) }));
+    .map((t) => ({ t, row: t.rows.find((r) => r.studentId === s.id) }))
+    .filter((x) => x.row);
 
   return (
     <Page
@@ -48,14 +48,28 @@ export function StudentProfilePage() {
         </span>
       }
       back={back}
+      actions={
+        hasFeeFields(s) && (
+          <Link to="/students/$studentId/edit" params={{ studentId: s.id }}>
+            <Button variant="secondary">
+              <Pencil className="size-4" /> Edit student
+            </Button>
+          </Link>
+        )
+      }
     >
+      {s.status === 'left' && (
+        <p role="status" className="mb-4 rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">
+          This student has left the classes.
+        </p>
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="p-4">
           <div className="flex items-center gap-3">
             <Avatar name={s.name} />
             <div className="flex-1">
               <div className="font-semibold">Attendance</div>
-              <div className="text-xs text-muted">Last 14 classes</div>
+              <div className="text-xs text-muted">Last 30 days</div>
             </div>
             <span
               className={`num text-xl font-semibold ${s.attendancePct < 75 ? 'text-bad' : 'text-ok'}`}
@@ -103,14 +117,16 @@ export function StudentProfilePage() {
                   >
                     <Phone className="size-4" />
                   </a>
-                  <Link
-                    to="/whatsapp"
-                    search={{ kind: 'fees', ids: s.id }}
-                    aria-label="WhatsApp parent"
-                    className="rounded-lg bg-wa p-2 text-wa-ink"
-                  >
-                    <MessageCircle className="size-4" />
-                  </Link>
+                  {REMINDERS_ENABLED && (
+                    <Link
+                      to="/whatsapp"
+                      search={{ kind: 'fees', ids: s.id }}
+                      aria-label="WhatsApp parent"
+                      className="rounded-lg bg-wa p-2 text-wa-ink"
+                    >
+                      <MessageCircle className="size-4" />
+                    </Link>
+                  )}
                 </span>
               </div>
               {!s.whatsappConsent && (
@@ -125,7 +141,7 @@ export function StudentProfilePage() {
         <Card className="md:col-span-2">
           <div className="border-b border-line p-4 font-semibold">Test results</div>
           {results.length === 0 ? (
-            <p className="p-4 text-sm text-muted">No tests yet for this batch.</p>
+            <p className="p-4 text-sm text-muted">No tests yet.</p>
           ) : (
             <ul className="divide-y divide-line">
               {results.map(({ t, row }) => (
@@ -138,7 +154,11 @@ export function StudentProfilePage() {
                     {t.name} <span className="text-muted">· {t.subject}</span>
                   </Link>
                   <span className="num font-semibold">
-                    {row?.marks == null ? 'Absent' : `${row.marks} / ${t.maxMarks}`}
+                    {row!.marks !== null
+                      ? `${row!.marks} / ${t.maxMarks}`
+                      : row!.absent
+                        ? 'Absent'
+                        : 'Not entered'}
                   </span>
                 </li>
               ))}

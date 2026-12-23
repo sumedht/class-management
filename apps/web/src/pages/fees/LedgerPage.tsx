@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { type Installment, formatINR } from '@kc/shared';
+import { type Installment, formatINR, rupees } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
 import {
@@ -63,15 +63,25 @@ export function LedgerPage() {
         </Button>
       }
     >
-      <div className="mb-5 grid grid-cols-3 gap-3">
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <StatCard label="Total fee" value={formatINR(s.totalFee)} />
         <StatCard
           label="Paid"
           tone="ok"
           value={<span className="text-ok">{formatINR(s.paid)}</span>}
         />
-        <StatCard label="Balance" tone="bad" value={formatINR(s.totalFee - s.paid)} />
+        <StatCard
+          label="Balance"
+          tone={s.paid < s.totalFee ? 'bad' : 'ok'}
+          value={formatINR(s.totalFee - s.paid)}
+        />
       </div>
+      {s.status === 'left' && (
+        <p role="status" className="mb-4 rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">
+          This student has left. What they still owe is not in the overdue lists, but you can still
+          record a payment here.
+        </p>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         {editing ? (
           <PlanEditor
@@ -173,13 +183,14 @@ function PlanEditor({
     })),
   );
   const [error, setError] = useState<string | null>(null);
-  const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const amountOf = (r: Row) => {
+    const v = rupees.safeParse(r.amount);
+    return v.success ? v.data : 0;
+  };
+  const total = rows.reduce((s, r) => s + amountOf(r), 0);
+  const oldTotal = installments.reduce((s, i) => s + i.amount, 0);
   const rowError = (r: Row) =>
-    !r.dueDate
-      ? 'Pick a date'
-      : !/^\d+$/.test(r.amount) || Number(r.amount) <= 0
-        ? 'Enter whole rupees'
-        : null;
+    !r.dueDate ? 'Pick a date' : !amountOf(r) ? 'Enter whole rupees' : null;
   const problem =
     rows.length === 0
       ? 'Keep at least one installment'
@@ -209,7 +220,7 @@ function PlanEditor({
   const m = useMutation({
     mutationFn: () =>
       api.fees.updatePlan(studentId, {
-        installments: rows.map((r) => ({ dueDate: r.dueDate, amount: Number(r.amount) })),
+        installments: rows.map((r) => ({ dueDate: r.dueDate, amount: amountOf(r) })),
       }),
     onSuccess: (ledger) => {
       // Totals and dues change everywhere (ledger, fees, dashboard), so refresh it all.
@@ -248,9 +259,12 @@ function PlanEditor({
         {rows.map((r, n) => {
           const err = rowError(r);
           return (
-            <li key={r.key} className="flex items-center gap-2 p-3 text-sm">
+            <li
+              key={r.key}
+              className="flex flex-wrap items-center gap-2 p-3 text-sm sm:flex-nowrap"
+            >
               <span className="num w-7 font-semibold text-muted">#{n + 1}</span>
-              <div className="w-44 shrink-0">
+              <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
                 <Input
                   type="date"
                   aria-label={`Installment ${n + 1} due date`}
@@ -259,14 +273,14 @@ function PlanEditor({
                   onChange={(e) => set(r.key, { dueDate: e.target.value })}
                 />
               </div>
-              <div className="relative min-w-0 flex-1">
+              <div className="relative order-last ml-9 w-full sm:order-none sm:ml-0 sm:w-auto sm:flex-1">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">₹</span>
                 <Input
                   inputMode="numeric"
                   aria-label={`Installment ${n + 1} amount`}
                   value={r.amount}
                   invalid={!!err && !!r.dueDate}
-                  onChange={(e) => set(r.key, { amount: e.target.value.replace(/[,\s₹]/g, '') })}
+                  onChange={(e) => set(r.key, { amount: e.target.value })}
                   className="num pl-7"
                 />
               </div>
@@ -288,6 +302,11 @@ function PlanEditor({
         <span className="flex-1">
           Total <span className="num font-semibold">{formatINR(total)}</span>
           <span className="text-muted"> · paid so far {formatINR(paid)}</span>
+          {total !== oldTotal && !problem && (
+            <span role="status" className="block text-xs font-semibold text-warn">
+              This changes the total fee from {formatINR(oldTotal)} to {formatINR(total)}
+            </span>
+          )}
           {(error || problem) && (
             <span role="alert" className="block text-xs text-bad">
               {error ?? problem}

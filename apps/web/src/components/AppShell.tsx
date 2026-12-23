@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   House,
   IndianRupee,
+  Layers,
   LayoutGrid,
   LogOut,
   MessageCircle,
@@ -40,7 +41,8 @@ const OWNER_NAV: { section: string; items: NavItem[] }[] = [
   {
     section: 'Students & money',
     items: [
-      { to: '/students', label: 'Students & Batches', icon: <Users className={I} /> },
+      { to: '/students', label: 'Students', icon: <Users className={I} /> },
+      { to: '/batches', label: 'Batches', icon: <Layers className={I} /> },
       { to: '/fees', label: 'Fees & Dues', icon: <Wallet className={I} /> },
       { to: '/receipts', label: 'Receipts', icon: <ReceiptText className={I} /> },
     ],

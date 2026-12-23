@@ -31,7 +31,10 @@ export function MarksEntryPage() {
     if (test.data)
       setValues(
         Object.fromEntries(
-          test.data.rows.map((r) => [r.studentId, r.marks === null ? '' : String(r.marks)]),
+          test.data.rows.map((r) => [
+            r.studentId,
+            r.absent ? 'AB' : r.marks === null ? '' : String(r.marks),
+          ]),
         ),
       );
   }, [test.data]);
@@ -76,9 +79,14 @@ export function MarksEntryPage() {
       api.tests.saveMarks(
         testId,
         Object.fromEntries(stats.rows.filter((r) => r.v !== '').map((r) => [r.studentId, r.n])),
+        // Emptied boxes that had something saved: remove it.
+        stats.rows
+          .filter((r) => r.v === '' && (r.marks !== null || r.absent))
+          .map((r) => r.studentId),
       ),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       setSaveError(null);
+      qc.setQueryData(['test', testId], saved);
       qc.invalidateQueries({ queryKey: ['tests'] });
       toast('Marks saved');
     },
@@ -175,7 +183,8 @@ export function MarksEntryPage() {
         />
       </div>
       <div className="mb-2 text-xs text-muted">
-        Marks grid · Tab moves to the next student · type AB for absent
+        Marks grid · Tab moves to the next student · type AB for absent · empty a box to remove its
+        mark
       </div>
       <Card>
         <ul className="divide-y divide-line">

@@ -32,6 +32,8 @@ describe('teacher privacy', () => {
   it('only shows the teacher their own batches', async () => {
     const mine = await teacher.get('/batches');
     const all = await owner.get('/batches');
+    // Other test files add their own batches; look only at the demo ones.
+    all.body = all.body.filter((b: { name: string }) => !b.name.startsWith('Batch '));
     expect(mine.body.length).toBe(3);
     expect(all.body.length).toBe(4);
     for (const b of all.body) expect(b.studentCount).toBeGreaterThanOrEqual(4);
@@ -72,6 +74,15 @@ describe('teacher privacy', () => {
     ['POST', '/expenses'],
     ['POST', '/expenses/00000000-0000-0000-0000-000000000000/pay'],
     ['PUT', '/students/KC11A-001/installments'],
+    ['PATCH', '/students/KC11A-001'],
+    ['POST', '/students/KC11A-001/status'],
+    ['DELETE', '/students/KC11A-001'],
+    ['GET', '/batches/all'],
+    ['POST', '/batches'],
+    ['PATCH', '/batches/00000000-0000-0000-0000-000000000000'],
+    ['POST', '/batches/00000000-0000-0000-0000-000000000000/status'],
+    ['DELETE', '/batches/00000000-0000-0000-0000-000000000000'],
+    ['POST', '/staff/00000000-0000-0000-0000-000000000000/reset-pin'],
     ['PATCH', '/enquiries/00000000-0000-0000-0000-000000000000'],
     ['GET', '/reports/students?from=2026-04-01&to=2027-03-31&format=Excel'],
     ['GET', '/reports/fees?from=2026-04-01&to=2027-03-31&format=PDF'],

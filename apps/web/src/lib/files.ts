@@ -330,7 +330,7 @@ export async function receiptToPdf(r: Receipt): Promise<Blob> {
       ...(r.voided
         ? [
             {
-              text: 'This receipt was voided.',
+              text: `This receipt was voided.${r.voidReason ? ` Reason: ${r.voidReason}` : ''}`,
               color: '#dc2626',
               bold: true,
               margin: [0, 8, 0, 0],

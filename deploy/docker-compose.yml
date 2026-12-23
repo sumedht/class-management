@@ -34,6 +34,13 @@ services:
       DATABASE_URL: postgres://kc:${DB_PASSWORD}@db:5432/kshirsagar
       COOKIE_SECURE: 'true'
       TRUST_PROXY: 'true'
+      # Password reset email. `bash deploy/set-mail.sh` fills these in.
+      PUBLIC_URL: ${PUBLIC_URL:-https://${SITE_ADDRESS}}
+      OWNER_EMAIL: ${OWNER_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
       TZ: Asia/Kolkata
     depends_on:
       db: { condition: service_healthy }

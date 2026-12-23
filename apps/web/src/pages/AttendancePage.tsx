@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Check, Download, MessageCircle } from 'lucide-react';
-import type { AttendanceMark } from '@kc/shared';
+import { REMINDERS_ENABLED, type AttendanceMark } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { useSession } from '../auth/useSession';
 import { exportReport } from '../lib/exportReport';
@@ -267,21 +267,21 @@ function MarkToday(props: BatchProps & { batchName: string }) {
               <div className="font-semibold">
                 {Object.keys(marks).length} of {list.data.length} marked
               </div>
-              {isOwner && counts.A > 0 && (
+              {REMINDERS_ENABLED && isOwner && counts.A > 0 && (
                 <div className="text-xs text-muted">
                   {counts.A} absent · their parents get a WhatsApp alert next
                 </div>
               )}
             </div>
             <Button
-              variant="secondary"
+              variant={REMINDERS_ENABLED ? 'secondary' : 'accent'}
               disabled={!!dateError}
               loading={save.isPending && save.variables === false}
               onClick={() => save.mutate(false)}
             >
-              {isOwner ? 'Save only' : 'Save attendance'}
+              {REMINDERS_ENABLED && isOwner ? 'Save only' : 'Save attendance'}
             </Button>
-            {isOwner && (
+            {REMINDERS_ENABLED && isOwner && (
               <Button
                 variant="accent"
                 disabled={!!dateError}
@@ -348,7 +348,7 @@ function MonthlyReport(props: BatchProps) {
           >
             <Download className="size-4" /> Export to Excel
           </Button>
-          {below.length > 0 && (
+          {REMINDERS_ENABLED && below.length > 0 && (
             <Link
               to="/whatsapp"
               search={{ kind: 'attendance', ids: below.map((r) => r.student.id).join(',') }}
@@ -401,7 +401,7 @@ function MonthlyReport(props: BatchProps) {
                     <Badge tone="ok">OK</Badge>
                   )}
                 </span>
-                {isOwner && r.pct < 75 && (
+                {REMINDERS_ENABLED && isOwner && r.pct < 75 && (
                   <Link
                     to="/whatsapp"
                     search={{ kind: 'attendance', ids: r.student.id }}

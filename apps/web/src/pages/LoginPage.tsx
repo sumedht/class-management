@@ -17,7 +17,7 @@ const DEMO_LOGINS = {
 type As = 'owner' | 'teacher' | 'parent';
 
 const LABELS: Record<As, { user: string; userPh: string; pass: string }> = {
-  owner: { user: 'Username or mobile number', userPh: 'owner@kshirsagar', pass: 'Password' },
+  owner: { user: 'Username or mobile number', userPh: 'Your username', pass: 'Password' },
   teacher: { user: 'Mobile number', userPh: '10-digit mobile', pass: '4-digit PIN' },
   parent: { user: 'Student ID', userPh: 'e.g. KC11A-003', pass: 'PIN' },
 };
@@ -143,7 +143,13 @@ export function LoginPage() {
               type="button"
               className="font-semibold text-brand"
               onClick={() =>
-                setFormError('Ask the owner to reset your password or PIN from Staff Access.')
+                as === 'owner'
+                  ? navigate({ to: '/forgot-password' })
+                  : setFormError(
+                      as === 'teacher'
+                        ? 'Ask the owner for a new PIN. They can make one in Staff Access.'
+                        : 'The parent portal is not open yet.',
+                    )
               }
             >
               Forgot?

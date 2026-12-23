@@ -26,7 +26,7 @@ describe('installment plan', () => {
       whatsappConsent: false,
     });
     id = s.body.id;
-    const pay = { amount: 12000, mode: 'Cash', date: today(), reference: '', sendWhatsapp: false };
+    const pay = { amount: 12000, mode: 'Cash', date: today(), reference: '' };
     expect((await owner.post(`/students/${id}/payments`, pay)).status).toBe(200);
   });
 
@@ -84,7 +84,7 @@ describe('installment plan', () => {
   });
 
   it('keeps payment and void working on the new plan', async () => {
-    const pay = { amount: 8000, mode: 'UPI', date: today(), reference: '', sendWhatsapp: false };
+    const pay = { amount: 8000, mode: 'UPI', date: today(), reference: '' };
     const r = await owner.post(`/students/${id}/payments`, pay);
     expect(r.status).toBe(200);
     expect(r.body.installmentLabel).toBe('Inst 2 of 2');

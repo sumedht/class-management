@@ -17,10 +17,16 @@ import {
   ListSkeleton,
 } from '../../components/ui';
 
-type Filter = 'all' | 'overdue' | 'soon' | 'low';
+type Filter = 'all' | 'overdue' | 'soon' | 'low' | 'left';
 
 const feeBadge = (s: StudentForOwner) =>
-  s.feeStatus === 'paid' ? (
+  s.status === 'left' ? (
+    s.paid < s.totalFee ? (
+      <Badge tone="warn">Left · owes {formatINR(s.totalFee - s.paid)}</Badge>
+    ) : (
+      <Badge tone="muted">Left · fees paid</Badge>
+    )
+  ) : s.feeStatus === 'paid' ? (
     <Badge tone="ok">Paid</Badge>
   ) : s.feeStatus === 'overdue' ? (
     <Badge tone="bad">Overdue</Badge>
@@ -37,20 +43,32 @@ export function StudentsPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
   const students = useQuery({
-    queryKey: ['students', search.batch, search.q],
-    queryFn: () => api.students.list({ batchId: search.batch, q: search.q }),
+    queryKey: ['students', search.batch, search.q, filter === 'left'],
+    queryFn: () =>
+      api.students.list({
+        batchId: search.batch,
+        q: search.q,
+        status: filter === 'left' ? 'left' : undefined,
+      }),
   });
 
   const all = (students.data ?? []).filter(hasFeeFields);
+  // The other chips count active students, so they show no number while "Left" is open.
+  const count = (n: number) => (filter === 'left' ? '' : ` · ${n}`);
   const rows = all.filter(
     (s) =>
       filter === 'all' ||
+      filter === 'left' ||
       (filter === 'overdue' && s.feeStatus === 'overdue') ||
       (filter === 'soon' && s.feeStatus === 'due-soon') ||
       (filter === 'low' && s.attendancePct < 75),
   );
   const totalStudents = batches.data?.reduce((a, b) => a + b.studentCount, 0) ?? 0;
-  const isDayOne = batches.isSuccess && totalStudents === 0;
+  const left = useQuery({
+    queryKey: ['students', 'left-count'],
+    queryFn: () => api.students.list({ status: 'left' }),
+  });
+  const isDayOne = batches.isSuccess && totalStudents === 0 && left.data?.length === 0;
 
   const actions = (
     <>
@@ -113,13 +131,16 @@ export function StudentsPage() {
           All
         </Chip>
         <Chip active={filter === 'overdue'} onClick={() => setFilter('overdue')}>
-          Fees overdue · {all.filter((s) => s.feeStatus === 'overdue').length}
+          Fees overdue{count(all.filter((s) => s.feeStatus === 'overdue').length)}
         </Chip>
         <Chip active={filter === 'soon'} onClick={() => setFilter('soon')}>
-          Due 7 days · {all.filter((s) => s.feeStatus === 'due-soon').length}
+          Due 7 days{count(all.filter((s) => s.feeStatus === 'due-soon').length)}
         </Chip>
         <Chip active={filter === 'low'} onClick={() => setFilter('low')}>
-          &lt; 75% · {all.filter((s) => s.attendancePct < 75).length}
+          &lt; 75%{count(all.filter((s) => s.attendancePct < 75).length)}
+        </Chip>
+        <Chip active={filter === 'left'} onClick={() => setFilter('left')}>
+          Left · {left.data?.length ?? 0}
         </Chip>
       </div>
 
@@ -203,10 +224,10 @@ export function StudentsPage() {
 /** Design M03d: first-day empty state with a getting-started checklist. */
 function DayOneEmpty({ batchCount }: { batchCount: number }) {
   const steps = [
-    { label: `Create batches (${batchCount} created)`, done: batchCount > 0 },
-    { label: 'Add students', done: false },
-    { label: 'Set fee plans', done: false },
-    { label: 'Invite teachers', done: false },
+    { label: `Create batches (${batchCount} created)`, done: batchCount > 0, to: '/batches' },
+    { label: 'Add students', done: false, to: '/students/new' },
+    { label: 'Set fee plans', done: false, to: '/fees' },
+    { label: 'Invite teachers', done: false, to: '/staff' },
   ];
   return (
     <Page title="Students" subtitle={`0 students · ${batchCount} batches`}>
@@ -241,7 +262,13 @@ function DayOneEmpty({ batchCount }: { batchCount: number }) {
               ) : (
                 <Square className="size-4 text-line-2" />
               )}
-              <span className={s.done ? 'text-muted line-through' : ''}>{s.label}</span>
+              {s.to && !s.done ? (
+                <Link to={s.to} className="font-semibold text-brand underline">
+                  {s.label}
+                </Link>
+              ) : (
+                <span className={s.done ? 'text-muted line-through' : ''}>{s.label}</span>
+              )}
             </div>
           ))}
         </div>

@@ -19,6 +19,7 @@ import { addMonths, daysBetween, monthStart, today } from '../lib/dates';
 import { invalid, notFound, parse } from '../lib/errors';
 import { modeFromDb, toRupees } from '../lib/money';
 import { isUuid, loadStudents, LOW_ATTENDANCE_PCT } from './common';
+import { paymentBatch } from './fees';
 import { loadTests } from './tests';
 
 const { payments, students, batches, feeInstallments, enquiries, expenses } = schema;
@@ -54,11 +55,11 @@ async function paymentRows(db: DbOrTx, f: Filter, includeVoid: boolean) {
     })
     .from(payments)
     .innerJoin(students, eq(students.id, payments.studentId))
-    .innerJoin(batches, eq(batches.id, students.batchId))
+    .innerJoin(batches, eq(batches.id, paymentBatch))
     .where(
       and(
         between(payments.paidOn, f.from, f.to),
-        f.batchId ? eq(students.batchId, f.batchId) : undefined,
+        f.batchId ? sql`${paymentBatch} = ${f.batchId}` : undefined,
         includeVoid ? undefined : isNull(payments.voidedAt),
       ),
     )
@@ -188,30 +189,23 @@ async function attendanceRegister(db: DbOrTx, f: Filter): Promise<Built> {
   const where: SQL[] = [eq(students.status, 'active')];
   if (f.batchId) where.push(eq(students.batchId, f.batchId));
   const list = await loadStudents(db, where);
-  const [counts, held] = await Promise.all([
-    db
-      .select({
-        studentId: marks.studentId,
-        present: sql<number>`(count(*) filter (where ${marks.status} = 'present'))::int`,
-        late: sql<number>`(count(*) filter (where ${marks.status} = 'late'))::int`,
-        absent: sql<number>`(count(*) filter (where ${marks.status} = 'absent'))::int`,
-      })
-      .from(marks)
-      .innerJoin(sessions, eq(sessions.id, marks.sessionId))
-      .where(between(sessions.classDate, f.from, f.to))
-      .groupBy(marks.studentId),
-    db
-      .select({ batchId: sessions.batchId, n: sql<number>`count(*)::int` })
-      .from(sessions)
-      .where(between(sessions.classDate, f.from, f.to))
-      .groupBy(sessions.batchId),
-  ]);
+  const counts = await db
+    .select({
+      studentId: marks.studentId,
+      present: sql<number>`(count(*) filter (where ${marks.status} = 'present'))::int`,
+      late: sql<number>`(count(*) filter (where ${marks.status} = 'late'))::int`,
+      absent: sql<number>`(count(*) filter (where ${marks.status} = 'absent'))::int`,
+    })
+    .from(marks)
+    .innerJoin(sessions, eq(sessions.id, marks.sessionId))
+    .where(between(sessions.classDate, f.from, f.to))
+    .groupBy(marks.studentId);
   const byStudent = new Map(counts.map((c) => [c.studentId, c]));
-  const heldBy = new Map(held.map((h) => [h.batchId, h.n]));
   const rows = list.map((s) => {
     const c = byStudent.get(s.id);
-    const n = heldBy.get(s.batchId) ?? 0;
     const attended = (c?.present ?? 0) + (c?.late ?? 0);
+    // Only classes this student was marked in, so joining late or changing batch is not absence.
+    const n = attended + (c?.absent ?? 0);
     const pct = n ? Math.round((attended / n) * 100) : null;
     return {
       rollNo: s.rollNo,
@@ -270,7 +264,7 @@ async function testResults(db: DbOrTx, f: Filter): Promise<Built> {
         batch: batchNames.get(t.batchId) ?? '',
         rollNo: r.rollNo,
         student: r.name,
-        marks: r.marks === null ? 'Absent' : r.marks,
+        marks: r.marks ?? (r.absent ? 'Absent' : 'Not entered'),
         max: t.maxMarks,
         rank: r.marks === null ? null : scored.filter((m) => m > r.marks!).length + 1,
       });

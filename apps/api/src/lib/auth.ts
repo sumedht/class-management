@@ -37,7 +37,7 @@ export const SESSION = {
   touchEvery: 5 * 60_000,
 };
 
-const sha256 = (token: string) => createHash('sha256').update(token).digest('hex');
+export const sha256 = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export interface Actor {
   kind: 'staff' | 'guardian';

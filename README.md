@@ -34,7 +34,7 @@ Vite forwards `/api` to the API, so the browser sees one origin and the session 
 Other commands:
 
 ```bash
-pnpm test         # API tests (rebuild the kshirsagar_test database from zero each run)
+pnpm test         # all tests (API tests rebuild the kshirsagar_test database from zero each run)
 pnpm db:reset     # wipe the LOCAL database, migrate and seed again
 pnpm typecheck
 pnpm build        # web: apps/web/dist · API: apps/api/dist/{main,migrate,cli}.js
@@ -76,6 +76,11 @@ The production server in `deploy/` always builds with `api`.
   "Keep me signed in" = 30-day sliding session, otherwise 12 hours; 90 days absolute.
 - **Passwords and PINs:** Argon2id. 5 wrong attempts lock the account for 15 minutes; login is also
   limited to 20 attempts per IP per minute. Wrong username and wrong password give the same message.
+- **Forgotten owner password:** "Forgot?" on the sign-in screen emails a link to `OWNER_EMAIL`. It works once,
+  for 30 minutes, and signs out every device. On localhost without email settings, the API prints the email
+  in its terminal instead. Teachers get a new PIN from the owner in Staff Access.
+- **WhatsApp reminders are paused:** `REMINDERS_ENABLED` in `packages/shared/src/index.ts` hides the buttons
+  and makes the API refuse to build a reminder list.
 - **Roles:** owner, teacher (scoped to their batches), parent (one child, read-only). Every service checks
   the role; teachers never receive fee fields or parent phone numbers. Removing staff access or resetting
   a PIN signs that person out everywhere at once.
@@ -99,13 +104,19 @@ git clone https://github.com/sumedht/class-management.git /opt/kc && cd /opt/kc
 bash deploy/setup-server.sh admin.kshirsagarclasses.in   # firewall, Docker, secrets, nightly backup, deploy
 alias kc='docker compose -f /opt/kc/deploy/docker-compose.yml run --rm api node dist/cli.js'
 kc create-owner <username> "Full Name"                      # prints a password once
-kc add-batch "11th Batch A" "JEE Foundation" 2026-27 KC11A   # once per batch
 ```
+
+Then sign in and add batches on the Batches screen. To let the owner reset a forgotten password by email, run
+`bash deploy/set-mail.sh`. It asks for the Gmail address and a Google app password (made at
+myaccount.google.com/apppasswords after 2-Step Verification is on), keeps them in `deploy/.env` on the
+server only, and sends a test email.
 
 | Task                    | Command                                                                   |
 | ----------------------- | ------------------------------------------------------------------------- |
 | Release a new version   | `cd /opt/kc && git pull && bash deploy/deploy.sh`                         |
 | Reset an owner password | `kc reset-owner-password <username>`                                      |
+| Set up reset emails     | `bash /opt/kc/deploy/set-mail.sh`                                         |
+| Check the fee records   | `kc check-fees` (compares installments with receipts, changes nothing)    |
 | Back up now             | `bash /opt/kc/deploy/backup.sh`                                           |
 | Restore a backup        | `bash /opt/kc/deploy/restore.sh /var/backups/kc/<file>.dump`              |
 | See API logs            | `docker compose -f /opt/kc/deploy/docker-compose.yml logs --tail 100 api` |
@@ -120,25 +131,27 @@ kc add-batch "11th Batch A" "JEE Foundation" 2026-27 KC11A   # once per batch
 
 ## Screens
 
-| Route                        | Screen (design ref)                                   | Who            |
-| ---------------------------- | ----------------------------------------------------- | -------------- |
-| `/login`                     | Login + install banner (M01)                          | everyone       |
-| `/`                          | Owner dashboard, skeleton, offline banner (M02, M02b) | owner          |
-| `/students`                  | Student list, filters, Day-1 empty state (M03, M03d)  | owner          |
-| `/students/new`              | Add student / convert enquiry                         | owner          |
-| `/students/import`           | Bulk paste from Excel with row validation (M03b)      | owner          |
-| `/students/:id`              | Student profile (fees hidden for teachers)            | owner, teacher |
-| `/batches`                   | Batch directory, restricted (M03c)                    | teacher, owner |
-| `/attendance`                | 1-tap marking and monthly report (04a, 04b)           | owner, teacher |
-| `/whatsapp`                  | WhatsApp parent queue, English/Marathi (05)           | owner          |
-| `/fees`, `/fees/:id`         | Dues queues, ledger, record payment (06a, 06b)        | owner          |
-| `/receipts`, `/receipts/:no` | Numbered receipt, print, share, void (07)             | owner          |
-| `/tests`, `/tests/:id`       | Tests list, create, marks entry (08)                  | owner, teacher |
-| `/enquiries`                 | Enquiry pipeline, add, convert (09)                   | owner          |
-| `/staff`                     | Staff access, reset PIN, revoke (10a)                 | owner          |
-| `/finance`                   | Salary & expenses (10b)                               | owner          |
-| `/reports`                   | Export center (10c)                                   | owner          |
-| `/parent`                    | Parent portal, read-only (11)                         | parent         |
+| Route                        | Screen (design ref)                                     | Who            |
+| ---------------------------- | ------------------------------------------------------- | -------------- |
+| `/login`                     | Login + install banner (M01)                            | everyone       |
+| `/forgot-password`           | Ask for the owner reset link; `/reset-password` uses it | everyone       |
+| `/`                          | Owner dashboard, skeleton, offline banner (M02, M02b)   | owner          |
+| `/students`                  | Student list, filters, Day-1 empty state (M03, M03d)    | owner          |
+| `/students/new`              | Add student / convert enquiry                           | owner          |
+| `/students/import`           | Bulk paste from Excel with row validation (M03b)        | owner          |
+| `/students/:id`              | Student profile (fees hidden for teachers)              | owner, teacher |
+| `/students/:id/edit`         | Edit, change batch, mark as left, delete                | owner          |
+| `/batches`                   | Owner: add, edit, close. Teacher: directory (M03c)      | teacher, owner |
+| `/attendance`                | 1-tap marking and monthly report (04a, 04b)             | owner, teacher |
+| `/whatsapp`                  | WhatsApp parent queue, English/Marathi (05)             | owner          |
+| `/fees`, `/fees/:id`         | Dues queues, ledger, record payment (06a, 06b)          | owner          |
+| `/receipts`, `/receipts/:no` | Numbered receipt, print, share, void (07)               | owner          |
+| `/tests`, `/tests/:id`       | Tests list, create, marks entry (08)                    | owner, teacher |
+| `/enquiries`                 | Enquiry pipeline, add, convert (09)                     | owner          |
+| `/staff`                     | Staff access, reset PIN, revoke (10a)                   | owner          |
+| `/finance`                   | Salary & expenses (10b)                                 | owner          |
+| `/reports`                   | Export center (10c)                                     | owner          |
+| `/parent`                    | Parent portal, read-only (11)                           | parent         |
 
 ## Error handling in the UI
 

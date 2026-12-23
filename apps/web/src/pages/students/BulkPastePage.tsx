@@ -96,9 +96,7 @@ export function BulkPastePage() {
         ready.map<StudentInput>((r) => ({ ...r, batchId, whatsappConsent: consent })),
       ),
     onSuccess: (saved) => {
-      qc.invalidateQueries({ queryKey: ['students'] });
-      qc.invalidateQueries({ queryKey: ['batches'] });
-      qc.invalidateQueries({ queryKey: ['roll-numbers'] });
+      qc.invalidateQueries();
       toast(`Imported ${saved.length} students`, {
         sub: `${checked.length - saved.length} rows skipped`,
       });

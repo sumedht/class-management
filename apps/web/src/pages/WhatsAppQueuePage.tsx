@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { ChevronLeft, Info, MessageCircle, PartyPopper, Pencil } from 'lucide-react';
-import { formatINR } from '@kc/shared';
+import { REMINDERS_ENABLED, formatINR } from '@kc/shared';
 import { api } from '../api/client';
 import { Page } from '../components/AppShell';
 import {
@@ -46,6 +46,22 @@ function message(kind: Kind, lang: Lang, r: Recipient) {
 }
 
 export function WhatsAppQueuePage() {
+  if (!REMINDERS_ENABLED)
+    return (
+      <Page title="WhatsApp Queue" back="/">
+        <Card>
+          <EmptyState
+            icon={<MessageCircle className="size-7" />}
+            title="WhatsApp reminders are paused"
+            body="No absence, fee or attendance reminder can be sent to any parent. The queue comes back when reminders are turned on again."
+          />
+        </Card>
+      </Page>
+    );
+  return <Queue />;
+}
+
+function Queue() {
   const { kind = 'absent', ids } = useSearch({ from: '/app/whatsapp' });
   const queue = useQuery({
     queryKey: ['wa-queue', kind, ids],

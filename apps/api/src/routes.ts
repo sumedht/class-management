@@ -4,9 +4,12 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Db } from './db/client';
+import type { Mailer } from './lib/mail';
 import { SESSION } from './lib/auth';
 import { unauthorized } from './lib/errors';
 import * as attendance from './services/attendance';
+import * as batches from './services/batches';
+import * as reset from './services/passwordReset';
 import * as auth from './services/auth';
 import * as fees from './services/fees';
 import * as office from './services/office';
@@ -18,7 +21,11 @@ import * as tests from './services/tests';
 type Q = Record<string, string | undefined>;
 type P = Record<string, string>;
 
-export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecure: boolean }) {
+export function registerRoutes(
+  app: FastifyInstance,
+  db: Db,
+  opts: { cookieSecure: boolean; mailer: Mailer | null; publicUrl: string },
+) {
   const setCookie = (reply: FastifyReply, token: string, maxAge?: number) =>
     reply.setCookie(SESSION.cookie, token, {
       path: '/api',
@@ -54,14 +61,53 @@ export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecur
     return { user: req.actor.user };
   });
 
+  app.post(
+    '/auth/forgot-password',
+    { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
+    (req) =>
+      reset.requestReset(db, (req.body as { username?: unknown })?.username, {
+        mailer: opts.mailer,
+        publicUrl: opts.publicUrl,
+        log: req.log,
+      }),
+  );
+  app.post(
+    '/auth/reset-password',
+    { config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    (req) => reset.resetPassword(db, req.body, { mailer: opts.mailer, log: req.log }),
+  );
+
   /* ----------------------------------------------------------- students and batches */
+  app.get('/batches/all', (req) => batches.listAll(db, req.actor));
+  app.post('/batches', (req) => batches.create(db, req.actor, req.body as never));
+  app.patch('/batches/:id', (req) =>
+    batches.update(db, req.actor, (req.params as P).id!, req.body as never),
+  );
+  app.post('/batches/:id/status', (req) =>
+    batches.setStatus(db, req.actor, (req.params as P).id!, req.body),
+  );
+  app.delete('/batches/:id', (req) => batches.remove(db, req.actor, (req.params as P).id!));
   app.get('/batches', (req) => students.listBatches(db, req.actor));
   app.get('/students', (req) => {
     const q = req.query as Q;
-    return students.listStudents(db, req.actor, { batchId: q.batchId, q: q.q });
+    return students.listStudents(db, req.actor, { batchId: q.batchId, q: q.q, status: q.status });
   });
   app.get('/students/roll-numbers', (req) => students.rollNumbers(db, req.actor));
   app.get('/students/:id', (req) => students.getStudent(db, req.actor, (req.params as P).id!));
+  app.patch('/students/:id', (req) =>
+    students.updateStudent(db, req.actor, (req.params as P).id!, req.body as never),
+  );
+  app.post('/students/:id/status', (req) =>
+    students.setStudentStatus(
+      db,
+      req.actor,
+      (req.params as P).id!,
+      (req.body as { status?: unknown })?.status,
+    ),
+  );
+  app.delete('/students/:id', (req) =>
+    students.deleteStudent(db, req.actor, (req.params as P).id!),
+  );
   app.post('/students', (req) => students.createStudent(db, req.actor, req.body as never));
   app.post('/students/import', (req) =>
     students.importStudents(db, req.actor, (req.body as { rows?: unknown })?.rows),
@@ -112,9 +158,10 @@ export function registerRoutes(app: FastifyInstance, db: Db, opts: { cookieSecur
   app.get('/tests', (req) => tests.listTests(db, req.actor));
   app.get('/tests/:id', (req) => tests.getTest(db, req.actor, (req.params as P).id!));
   app.post('/tests', (req) => tests.createTest(db, req.actor, req.body as never));
-  app.put('/tests/:id/scores', (req) =>
-    tests.saveMarks(db, req.actor, (req.params as P).id!, (req.body as { marks?: unknown })?.marks),
-  );
+  app.put('/tests/:id/scores', (req) => {
+    const b = req.body as { marks?: unknown; cleared?: unknown } | null;
+    return tests.saveMarks(db, req.actor, (req.params as P).id!, b?.marks, b?.cleared);
+  });
 
   /* ----------------------------------------------------------- office */
   app.get('/enquiries', (req) => office.listEnquiries(db, req.actor));
