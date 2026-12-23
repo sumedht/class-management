@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { CheckSquare, ClipboardPaste, Plus, Search, Square, Users } from 'lucide-react';
-import { type StudentForOwner, formatINR, hasFeeFields } from '@kc/shared';
+import { type StudentFilter, type StudentForOwner, formatINR, hasFeeFields } from '@kc/shared';
 import { api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import {
   Avatar,
   Badge,
@@ -17,7 +18,7 @@ import {
   ListSkeleton,
 } from '../../components/ui';
 
-type Filter = 'all' | 'overdue' | 'soon' | 'low' | 'left';
+type Filter = 'all' | StudentFilter;
 
 const feeBadge = (s: StudentForOwner) =>
   s.status === 'left' ? (
@@ -42,33 +43,25 @@ export function StudentsPage() {
   const [q, setQ] = useState(search.q ?? '');
   const [filter, setFilter] = useState<Filter>('all');
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
-  const students = useQuery({
-    queryKey: ['students', search.batch, search.q, filter === 'left'],
-    queryFn: () =>
-      api.students.list({
-        batchId: search.batch,
-        q: search.q,
-        status: filter === 'left' ? 'left' : undefined,
-      }),
-  });
-
-  const all = (students.data ?? []).filter(hasFeeFields);
-  // The other chips count active students, so they show no number while "Left" is open.
-  const count = (n: number) => (filter === 'left' ? '' : ` · ${n}`);
-  const rows = all.filter(
-    (s) =>
-      filter === 'all' ||
-      filter === 'left' ||
-      (filter === 'overdue' && s.feeStatus === 'overdue') ||
-      (filter === 'soon' && s.feeStatus === 'due-soon') ||
-      (filter === 'low' && s.attendancePct < 75),
+  const [students, setPage] = usePaged(['students', search.batch, search.q, filter], (page) =>
+    api.students.list({
+      batchId: search.batch,
+      q: search.q,
+      filter: filter === 'all' ? undefined : filter,
+      page,
+    }),
   );
+  const rows = (students.data?.items ?? []).filter(hasFeeFields);
+  const counts = students.data?.counts;
+  const count = (f: StudentFilter) => (counts ? ` · ${counts[f]}` : '');
   const totalStudents = batches.data?.reduce((a, b) => a + b.studentCount, 0) ?? 0;
-  const left = useQuery({
-    queryKey: ['students', 'left-count'],
-    queryFn: () => api.students.list({ status: 'left' }),
-  });
-  const isDayOne = batches.isSuccess && totalStudents === 0 && left.data?.length === 0;
+  const isDayOne =
+    batches.isSuccess &&
+    totalStudents === 0 &&
+    !search.batch &&
+    !search.q &&
+    counts?.all === 0 &&
+    counts.left === 0;
 
   const actions = (
     <>
@@ -132,16 +125,16 @@ export function StudentsPage() {
           All
         </Chip>
         <Chip active={filter === 'overdue'} onClick={() => setFilter('overdue')}>
-          Fees overdue{count(all.filter((s) => s.feeStatus === 'overdue').length)}
+          Fees overdue{count('overdue')}
         </Chip>
         <Chip active={filter === 'soon'} onClick={() => setFilter('soon')}>
-          Due 7 days{count(all.filter((s) => s.feeStatus === 'due-soon').length)}
+          Due 7 days{count('soon')}
         </Chip>
         <Chip active={filter === 'low'} onClick={() => setFilter('low')}>
-          &lt; 75%{count(all.filter((s) => s.attendancePct < 75).length)}
+          &lt; 75%{count('low')}
         </Chip>
         <Chip active={filter === 'left'} onClick={() => setFilter('left')}>
-          Left · {left.data?.length ?? 0}
+          Left{count('left')}
         </Chip>
       </div>
 
@@ -217,6 +210,7 @@ export function StudentsPage() {
             ))}
           </ul>
         )}
+        <Pager data={students.data} onPage={setPage} />
       </Card>
     </Page>
   );

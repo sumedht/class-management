@@ -27,7 +27,16 @@ import type {
   InstallmentPlanInput,
   Ledger,
   LoginInput,
-  MonthlyAttendanceRow,
+  BatchPage,
+  EnquiryPage,
+  EnquiryTab,
+  ExpenseFilter,
+  MonthlyAttendancePage,
+  Paged,
+  ReportExport,
+  StudentFilter,
+  StudentPage,
+  StudentTestResult,
   ParentOverview,
   PaymentInput,
   Receipt,
@@ -167,7 +176,7 @@ const realApi = {
   batches: {
     list: () => get<Batch[]>('/batches'),
     /** Owner only: every batch, closed ones included. */
-    all: () => get<BatchDetail[]>('/batches/all'),
+    all: (page?: string) => get<BatchPage>('/batches/all', { page }),
     create: (input: BatchInput) => post<BatchDetail>('/batches', input),
     update: (id: string, input: BatchInput) => patch<BatchDetail>(`/batches/${enc(id)}`, input),
     setStatus: (id: string, isActive: boolean, finishStudents = false) =>
@@ -176,8 +185,8 @@ const realApi = {
   },
 
   students: {
-    list: (filter: { batchId?: string; q?: string; status?: 'left' } = {}) =>
-      get<Student[]>('/students', filter),
+    list: (query: { batchId?: string; q?: string; filter?: StudentFilter; page?: string } = {}) =>
+      get<StudentPage>('/students', query),
     get: (id: string) => get<Student>(`/students/${enc(id)}`),
     create: (input: StudentInput) => post<StudentForOwner>('/students', input),
     update: (id: string, input: StudentUpdateInput) =>
@@ -185,6 +194,8 @@ const realApi = {
     setStatus: (id: string, status: 'active' | 'left') =>
       post<StudentForOwner>(`/students/${enc(id)}/status`, { status }),
     remove: (id: string) => del<{ ok: boolean }>(`/students/${enc(id)}`),
+    tests: (id: string, page?: string) =>
+      get<Paged<StudentTestResult>>(`/students/${enc(id)}/tests`, { page }),
     /** Bulk import: the server validates every row and saves nothing unless all rows are fine. */
     importRows: (rows: StudentInput[]) => post<StudentForOwner[]>('/students/import', { rows }),
     /** Every roll number in use, for the bulk paste duplicate check. Owner only. */
@@ -195,7 +206,8 @@ const realApi = {
     get: (batchId: string, date: string) => get<AttendanceRow[]>('/attendance', { batchId, date }),
     save: (batchId: string, date: string, marks: Record<string, AttendanceMark>) =>
       put<AttendanceSaveResult>('/attendance', { batchId, date, marks }),
-    monthly: (batchId: string) => get<MonthlyAttendanceRow[]>('/attendance/monthly', { batchId }),
+    monthly: (batchId: string, page?: string) =>
+      get<MonthlyAttendancePage>('/attendance/monthly', { batchId, page }),
   },
 
   whatsapp: {
@@ -208,8 +220,10 @@ const realApi = {
 
   fees: {
     summary: () => get<FeeSummary>('/fees/summary'),
-    dues: (tab: 'overdue' | 'soon' | 'paid', filter: { batchId?: string; q?: string } = {}) =>
-      get<DueItem[]>('/fees/dues', { tab, ...filter }),
+    dues: (
+      tab: 'overdue' | 'soon' | 'paid',
+      query: { batchId?: string; q?: string; page?: string } = {},
+    ) => get<Paged<DueItem>>('/fees/dues', { tab, ...query }),
     ledger: (studentId: string) => get<Ledger>(`/students/${enc(studentId)}/ledger`),
     /** Replaces the whole installment plan; payments are re-applied oldest first. */
     updatePlan: (studentId: string, input: InstallmentPlanInput) =>
@@ -224,13 +238,14 @@ const realApi = {
   },
 
   receipts: {
-    list: (q = '') => get<Receipt[]>('/receipts', { q }),
+    list: (query: { q?: string; studentId?: string; page?: string } = {}) =>
+      get<Paged<Receipt>>('/receipts', query),
     get: (no: string) => get<Receipt>(`/receipts/${enc(no)}`),
     void: (no: string, reason: string) => post<Receipt>(`/receipts/${enc(no)}/void`, { reason }),
   },
 
   tests: {
-    list: () => get<Test[]>('/tests'),
+    list: (page?: string) => get<Paged<Test>>('/tests', { page }),
     get: (id: string) => get<Test>(`/tests/${enc(id)}`),
     create: (input: TestInput) => post<Test>('/tests', input),
     /** `marks`: null = absent. `cleared`: students whose saved mark is removed. */
@@ -239,7 +254,8 @@ const realApi = {
   },
 
   enquiries: {
-    list: () => get<Enquiry[]>('/enquiries'),
+    list: (query: { tab?: EnquiryTab; source?: string; q?: string; page?: string } = {}) =>
+      get<EnquiryPage>('/enquiries', query),
     create: (input: EnquiryInput) => post<Enquiry>('/enquiries', input),
     get: (id: string) => get<Enquiry>(`/enquiries/${enc(id)}`),
     update: (id: string, input: EnquiryUpdateInput) =>
@@ -247,7 +263,7 @@ const realApi = {
   },
 
   staff: {
-    list: () => get<StaffMember[]>('/staff'),
+    list: (page?: string) => get<Paged<StaffMember>>('/staff', { page }),
     create: (input: StaffInput) => post<{ staff: StaffMember; pin: string }>('/staff', input),
     setStatus: (id: string, status: 'Active' | 'Revoked') =>
       post<StaffMember>(`/staff/${enc(id)}/status`, { status }),
@@ -256,12 +272,16 @@ const realApi = {
 
   finance: {
     month: () => get<FinanceMonth>('/finance/month'),
+    entries: (query: { filter?: ExpenseFilter; page?: string } = {}) =>
+      get<Paged<Expense>>('/finance/entries', query),
     addExpense: (input: ExpenseInput) => post<Expense>('/expenses', input),
     payExpense: (id: string, input: ExpensePayInput) =>
       post<Expense>(`/expenses/${enc(id)}/pay`, input),
   },
 
   reports: {
+    /** Reports exported so far. */
+    exports: (page?: string) => get<Paged<ReportExport>>('/reports/exports', { page }),
     /** The report as a table; the screen turns it into the Excel or PDF file (see lib/files). */
     get: (key: ReportKey, query: ReportQuery) =>
       get<ReportTable>(`/reports/${enc(key)}`, query as Record<string, string | undefined>),

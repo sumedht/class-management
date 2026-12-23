@@ -57,12 +57,11 @@ export function StudentFormPage() {
     },
   });
 
-  const allBatches = useQuery({ queryKey: ['batches', 'all'], queryFn: api.batches.all });
   const rollNos = useQuery({ queryKey: ['roll-numbers'], queryFn: api.students.rollNumbers });
   /** Fills the next free roll number for the batch, unless the owner typed their own. */
   const [suggested, setSuggested] = useState('');
   const suggestRoll = (batchId: string) => {
-    const prefix = allBatches.data?.find((b) => b.id === batchId)?.rollPrefix;
+    const prefix = batches.data?.find((b) => b.id === batchId)?.rollPrefix;
     if (!prefix || !rollNos.data || (getValues('rollNo') && getValues('rollNo') !== suggested))
       return;
     const next = nextRollNo(prefix, rollNos.data);

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config';
 import { createMailer } from '../src/lib/mail';
-import { signIn, useApp } from './helpers';
+import { all, signIn, useApp } from './helpers';
 
 const sent: { subject: string; text: string }[] = [];
 const ctx = useApp(async (m) => {
@@ -136,7 +136,7 @@ describe('teacher PIN reset by the owner', () => {
   it('gives a new PIN, stops the old one and signs the teacher out', async () => {
     const owner = await signIn(ctx.app, 'owner', password);
     const teacher = await signIn(ctx.app, '9822012345', '1234', 'teacher');
-    const staff = (await owner.get('/staff')).body.find(
+    const staff = (await all(owner, '/staff')).find(
       (s: { mobile: string }) => s.mobile === '9822012345',
     );
     const r = await owner.post(`/staff/${staff.id}/reset-pin`);

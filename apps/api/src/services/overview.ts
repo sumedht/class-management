@@ -13,7 +13,7 @@ import { requireOwner, requireParent, type Actor } from '../lib/auth';
 import { monthStart, today } from '../lib/dates';
 import { conflict, notFound, parse } from '../lib/errors';
 import { absentOn, recentMarks } from './attendance';
-import { LOW_ATTENDANCE_PCT, duesOf, installmentsFor, loadStudents, toPublic } from './common';
+import { LOW_ATTENDANCE_PCT, duesOf, installmentsFor, loadStudents } from './common';
 import {
   allDues,
   collectedSince,
@@ -28,9 +28,7 @@ const { students } = schema;
 export async function dashboard(db: DbOrTx, actor: Actor | null): Promise<DashboardData> {
   requireOwner(actor);
   const { list, dues } = await allDues(db);
-  const overdue = dues
-    .filter((d) => d.daysOverdue > 0)
-    .sort((x, y) => y.daysOverdue - x.daysOverdue);
+  const overdue = dues.filter((d) => d.daysOverdue > 0);
   const avg = list.length ? list.reduce((s, x) => s + x.attendancePct, 0) / list.length : 0;
   return {
     attendancePct: Math.round(avg * 10) / 10,
@@ -38,8 +36,8 @@ export async function dashboard(db: DbOrTx, actor: Actor | null): Promise<Dashbo
     collectedMonth: (await collectedSince(db, monthStart(today()))).total,
     overdueTotal: overdue.reduce((s, d) => s + d.amount, 0),
     feeChart: await monthlyCollections(db, 6),
-    overdue,
-    lowAttendance: list.filter((s) => s.attendancePct < LOW_ATTENDANCE_PCT).map(toPublic),
+    overdueCount: overdue.length,
+    lowAttendanceCount: list.filter((s) => s.attendancePct < LOW_ATTENDANCE_PCT).length,
   };
 }
 

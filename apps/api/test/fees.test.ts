@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { rupees } from '@kc/shared';
 import { addDays, today } from '../src/lib/dates';
 import { checkFees, spread } from '../src/services/fees';
-import { type Client, newBatch, newStudent, payment, signIn, useApp } from './helpers';
+import { type Client, all, newBatch, newStudent, payment, signIn, useApp } from './helpers';
 
 const ctx = useApp();
 let owner: Client;
@@ -161,8 +161,8 @@ describe('totals agree with each other', () => {
   it('counts payments, voids and students who left the same way everywhere', async () => {
     const sums = async () => {
       const s = (await owner.get('/fees/summary')).body;
-      const paid = (await owner.get('/fees/dues?tab=paid')).body;
-      const overdue = (await owner.get('/fees/dues?tab=overdue')).body;
+      const paid = await all(owner, '/fees/dues?tab=paid');
+      const overdue = await all(owner, '/fees/dues?tab=overdue');
       const add = (x: { amount: number }[]) => x.reduce((a, d) => a + d.amount, 0);
       expect(add(paid)).toBe(s.collectedMonth);
       expect(paid).toHaveLength(s.paymentsMonth);
@@ -186,7 +186,7 @@ describe('totals agree with each other', () => {
   it('shows an installment due today as due, not overdue', async () => {
     const id = await student();
     const has = async (tab: string) =>
-      (await owner.get(`/fees/dues?tab=${tab}`)).body.some(
+      (await all(owner, `/fees/dues?tab=${tab}`)).some(
         (d: { studentId: string }) => d.studentId === id,
       );
     expect(await has('soon')).toBe(true);
@@ -227,7 +227,8 @@ describe('many changes at once', () => {
     }
     for (const id of ids) {
       const l = await ledger(id);
-      const valid = l.receipts.filter((r: { voided?: boolean }) => !r.voided);
+      const receipts = await all(owner, `/receipts?studentId=${id}`);
+      const valid = receipts.filter((r: { voided?: boolean }) => !r.voided);
       const sum = valid.reduce((a: number, r: { amount: number }) => a + r.amount, 0);
       expect(l.student.paid).toBe(sum);
       expect(l.student.paid).toBeLessThanOrEqual(l.student.totalFee);

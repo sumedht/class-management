@@ -5,6 +5,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { FEE_DIGITS, planLimitError, type Installment, formatINR, rupees } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import { DateInput } from '../../components/DateInput';
 import {
   Badge,
@@ -47,7 +48,7 @@ export function LedgerPage() {
       </Page>
     );
 
-  const { student: s, installments, receipts } = ledger.data;
+  const { student: s, installments } = ledger.data;
   const today = new Date().toLocaleDateString('en-CA');
   return (
     <Page
@@ -128,34 +129,48 @@ export function LedgerPage() {
             </ul>
           </Card>
         )}
-        <Card>
-          <div className="border-b border-line p-4 font-semibold">Receipts</div>
-          {receipts.length === 0 ? (
-            <p className="p-4 text-sm text-muted">No payments recorded yet.</p>
-          ) : (
-            <ul className="divide-y divide-line">
-              {receipts.map((r) => (
-                <li key={r.no}>
-                  <Link
-                    to="/receipts/$receiptNo"
-                    params={{ receiptNo: r.no }}
-                    className="flex items-center gap-3 p-4 text-sm hover:bg-canvas"
-                  >
-                    <span className="num font-semibold text-brand">{r.no}</span>
-                    <span className="flex-1 text-muted">
-                      {fmtDate(r.date)} · {r.mode}
-                    </span>
-                    {r.voided && <Badge tone="bad">VOID</Badge>}
-                    <span className="num">{formatINR(r.amount)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <StudentReceipts studentId={s.id} />
       </div>
       {paying && <RecordPaymentModal studentId={s.id} onClose={() => setPaying(false)} />}
     </Page>
+  );
+}
+
+function StudentReceipts({ studentId }: { studentId: string }) {
+  const [list, setPage] = usePaged(['receipts', 'student', studentId], (page) =>
+    api.receipts.list({ studentId, page }),
+  );
+  return (
+    <Card>
+      <div className="border-b border-line p-4 font-semibold">Receipts</div>
+      {list.isPending ? (
+        <ListSkeleton rows={3} />
+      ) : list.isError ? (
+        <ErrorState error={list.error} onRetry={() => list.refetch()} />
+      ) : list.data.total === 0 ? (
+        <p className="p-4 text-sm text-muted">No payments recorded yet.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {list.data.items.map((r) => (
+            <li key={r.no}>
+              <Link
+                to="/receipts/$receiptNo"
+                params={{ receiptNo: r.no }}
+                className="flex items-center gap-3 p-4 text-sm hover:bg-canvas"
+              >
+                <span className="num font-semibold text-brand">{r.no}</span>
+                <span className="flex-1 text-muted">
+                  {fmtDate(r.date)} · {r.mode}
+                </span>
+                {r.voided && <Badge tone="bad">VOID</Badge>}
+                <span className="num">{formatINR(r.amount)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pager data={list.data} onPage={setPage} />
+    </Card>
   );
 }
 

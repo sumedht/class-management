@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Layers, Pencil, Plus } from 'lucide-react';
 import {
@@ -13,6 +13,7 @@ import {
 } from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import {
   Badge,
   Button,
@@ -39,7 +40,7 @@ const students = (n: number) => `${n} ${n === 1 ? 'student' : 'students'}`;
 export function BatchesPage() {
   const qc = useQueryClient();
   const toast = useToast();
-  const list = useQuery({ queryKey: ['batches', 'all'], queryFn: api.batches.all });
+  const [list, setPage] = usePaged(['batches', 'all'], api.batches.all);
   const [form, setForm] = useState<BatchDetail | 'new' | null>(null);
   const [closing, setClosing] = useState<BatchDetail | null>(null);
   const reopen = useMutation({
@@ -50,7 +51,7 @@ export function BatchesPage() {
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : 'Could not reopen.', { tone: 'bad' }),
   });
-  const open = list.data?.filter((b) => b.isActive).length;
+  const open = list.data?.open;
 
   return (
     <Page
@@ -67,7 +68,7 @@ export function BatchesPage() {
           <ListSkeleton rows={4} />
         ) : list.isError ? (
           <ErrorState error={list.error} onRetry={() => list.refetch()} />
-        ) : list.data.length === 0 ? (
+        ) : list.data.total === 0 ? (
           <EmptyState
             icon={<Layers className="size-7" />}
             title="No batches yet"
@@ -76,7 +77,7 @@ export function BatchesPage() {
           />
         ) : (
           <ul className="divide-y divide-line">
-            {list.data.map((b) => (
+            {list.data.items.map((b) => (
               <li
                 key={b.id}
                 className={cx('flex flex-wrap items-center gap-3 p-4', !b.isActive && 'bg-canvas')}
@@ -122,14 +123,29 @@ export function BatchesPage() {
             ))}
           </ul>
         )}
+        <Pager data={list.data} onPage={setPage} />
       </Card>
-      {form && <BatchModal batch={form === 'new' ? null : form} onClose={() => setForm(null)} />}
+      {form && (
+        <BatchModal
+          batch={form === 'new' ? null : form}
+          onAdded={() => setPage(1)}
+          onClose={() => setForm(null)}
+        />
+      )}
       {closing && <CloseModal batch={closing} onClose={() => setClosing(null)} />}
     </Page>
   );
 }
 
-function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: () => void }) {
+function BatchModal({
+  batch,
+  onAdded,
+  onClose,
+}: {
+  batch: BatchDetail | null;
+  onAdded: () => void;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
@@ -148,6 +164,7 @@ function BatchModal({ batch, onClose }: { batch: BatchDetail | null; onClose: ()
     onSuccess: (b) => {
       qc.invalidateQueries();
       toast(batch ? 'Batch saved' : 'Batch added', { sub: b.name });
+      if (!batch) onAdded();
       onClose();
     },
     onError: (e) => setFormError(applyFieldErrors(e, setError as never)),

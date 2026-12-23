@@ -5,15 +5,25 @@ import {
   type Batch,
   type StudentForOwner,
   type StudentInput,
+  type StudentPage,
   type StudentUpdateInput,
 } from '@kc/shared';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { canSeeBatch, requireOwner, requireStaff, type Actor } from '../lib/auth';
 import { today } from '../lib/dates';
 import { conflict, forbidden, invalid, notFound, parse, unprocessable } from '../lib/errors';
-import { batchScope, defaultPlan, forActor, loadStudents, studentKey } from './common';
+import { likeOf, paged } from '../lib/paging';
+import {
+  batchScope,
+  defaultPlan,
+  forActor,
+  loadStudents,
+  studentConditions,
+  studentKey,
+  studentSearch,
+} from './common';
 import { lockStudent } from './fees';
 
 const { students, batches, guardians, studentGuardians, feeInstallments, payments } = schema;
@@ -25,6 +35,7 @@ export async function listBatches(db: DbOrTx, actor: Actor | null): Promise<Batc
       id: batches.id,
       name: batches.name,
       course: batches.course,
+      rollPrefix: batches.rollPrefix,
       studentCount: sql<number>`count(${students.id})::int`,
     })
     .from(batches)
@@ -45,30 +56,49 @@ export async function listBatches(db: DbOrTx, actor: Actor | null): Promise<Batc
 export async function listStudents(
   db: DbOrTx,
   actor: Actor | null,
-  filter: { batchId?: string; q?: string; status?: string },
-) {
+  opts: { batchId?: string; q?: string; filter?: string; page?: string },
+): Promise<StudentPage> {
   const a = requireStaff(actor);
-  if (filter.batchId && !canSeeBatch(a, filter.batchId))
+  if (opts.batchId && !canSeeBatch(a, opts.batchId))
     throw forbidden('This batch is not assigned to you.');
-  const q = filter.q?.trim();
-  const like = q ? `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null;
-  const rows = await loadStudents(
-    db,
-    [
-      // 'left' covers everyone no longer studying here. Only the owner looks them up.
-      a.role === 'owner' && filter.status === 'left'
-        ? ne(students.status, 'active')
-        : eq(students.status, 'active'),
-      filter.batchId ? eq(students.batchId, filter.batchId) : undefined,
-      batchScope(a, students.batchId),
-      like
-        ? a.role === 'owner'
-          ? sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like} or ${guardians.phone} like ${like})`
-          : sql`(${students.fullName} ilike ${like} or ${students.rollNo} ilike ${like})`
-        : undefined,
-    ].filter((x) => x !== undefined),
+  const owner = a.role === 'owner';
+  const like = likeOf(opts.q);
+  const base = [
+    opts.batchId ? eq(students.batchId, opts.batchId) : undefined,
+    batchScope(a, students.batchId),
+    like ? studentSearch(like, owner) : undefined,
+  ].filter((x) => x !== undefined);
+  const active = eq(students.status, 'active');
+  const is = studentConditions();
+  // Only the owner sees fees, and only the owner looks up students who left.
+  const filter = owner ? opts.filter : undefined;
+  const where = [
+    ...base,
+    // 'left' covers everyone no longer studying here.
+    filter === 'left' ? ne(students.status, 'active') : active,
+    ...(filter === 'overdue' || filter === 'soon' || filter === 'low' ? [is[filter]] : []),
+  ];
+  const list = await paged(
+    opts.page,
+    db.$count(students, and(isNull(students.deletedAt), ...where)),
+    (limit, offset) => loadStudents(db, where, { limit, offset }),
   );
-  return rows.map((s) => forActor(a, s));
+  const result = { ...list, items: list.items.map((s) => forActor(a, s)) };
+  if (!owner) return result;
+  const n = (cond: SQL) => sql<number>`(count(*) filter (where ${cond}))::int`;
+  const [counts] = await db
+    .select({
+      all: n(active),
+      overdue: n(sql`${active} and ${is.overdue}`),
+      soon: n(sql`${active} and ${is.soon}`),
+      low: n(sql`${active} and ${is.low}`),
+      left: n(ne(students.status, 'active')),
+    })
+    .from(students)
+    // Keeps column names qualified inside the sub-selects.
+    .innerJoin(batches, eq(batches.id, students.batchId))
+    .where(and(isNull(students.deletedAt), ...base));
+  return { ...result, counts: counts! };
 }
 
 export async function getStudent(db: DbOrTx, actor: Actor | null, idOrRoll: string) {

@@ -2,7 +2,7 @@ import type {
   AttendanceMark,
   AttendanceRow,
   AttendanceSaveResult,
-  MonthlyAttendanceRow,
+  MonthlyAttendancePage,
 } from '@kc/shared';
 import { and, asc, between, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -11,7 +11,8 @@ import { audit } from '../lib/audit';
 import { canSeeBatch, requireStaff, type Actor } from '../lib/auth';
 import { addDays, addMonths, daysBetween, monthStart, today } from '../lib/dates';
 import { forbidden, parse, unprocessable } from '../lib/errors';
-import { loadStudents, toPublic } from './common';
+import { paged } from '../lib/paging';
+import { LOW_ATTENDANCE_PCT, loadStudents, toPublic } from './common';
 
 const { attendanceSessions: sessions, attendanceMarks: marks, students } = schema;
 
@@ -145,32 +146,67 @@ export async function saveAttendance(
   };
 }
 
-/** This month's register for a batch, lowest attendance first. */
+/** This month's register for a batch, lowest attendance first, one page at a time. */
 export async function monthlyAttendance(
   db: DbOrTx,
   actor: Actor | null,
   batchId: string,
-): Promise<MonthlyAttendanceRow[]> {
+  page?: string,
+): Promise<MonthlyAttendancePage> {
   const a = requireStaff(actor);
   assertBatch(a, batchId);
   const from = monthStart(today());
   const to = addDays(addMonths(from, 1), -1);
-  const list = await loadStudents(db, activeIn(batchId));
-  const h = await history(db, batchId, from, to);
-  return list
-    .map((s) => {
-      // Only classes this student was marked in: joining mid-month is not absence.
-      const own = h.get(s.id) ?? [];
-      const n = own.length;
-      const present = own.filter((x) => x.mark !== 'A').length;
-      return {
-        student: toPublic(s),
-        present,
-        held: n,
-        pct: n ? Math.round((present / n) * 100) : 100,
-      };
+  // Only classes a student was marked in: joining mid-month is not absence.
+  const m = db
+    .select({
+      studentId: marks.studentId,
+      held: sql<number>`count(*)::int`.as('held'),
+      present: sql<number>`(count(*) filter (where ${marks.status} <> 'absent'))::int`.as(
+        'present',
+      ),
     })
-    .sort((x, y) => x.pct - y.pct);
+    .from(marks)
+    .innerJoin(sessions, eq(sessions.id, marks.sessionId))
+    .where(and(eq(sessions.batchId, batchId), between(sessions.classDate, from, to)))
+    .groupBy(marks.studentId)
+    .as('m');
+  const pct = sql<number>`coalesce(round(100.0 * ${m.present} / ${m.held}), 100)::int`;
+  const inBatch = and(isNull(students.deletedAt), ...activeIn(batchId));
+  const [sum] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      average: sql<number>`coalesce(avg(${pct}), 0)::float`,
+      perfect: sql<number>`(count(*) filter (where ${pct} = 100))::int`,
+      belowIds: sql<
+        string[]
+      >`coalesce(array_agg(${students.id}::text) filter (where ${pct} < ${LOW_ATTENDANCE_PCT}), '{}')`,
+    })
+    .from(students)
+    .leftJoin(m, eq(m.studentId, students.id))
+    .where(inBatch);
+  const { total, ...summary } = sum!;
+  const list = await paged(page, Promise.resolve(total), async (limit, offset) => {
+    const rows = await db
+      .select({ id: students.id, present: m.present, held: m.held, pct })
+      .from(students)
+      .leftJoin(m, eq(m.studentId, students.id))
+      .where(inBatch)
+      .orderBy(pct, students.rollNo, students.id)
+      .limit(limit)
+      .offset(offset);
+    const ids = rows.map((r) => r.id);
+    const byId = new Map(
+      (await loadStudents(db, [inArray(students.id, ids)])).map((s) => [s.id, toPublic(s)]),
+    );
+    return rows.map((r) => ({
+      student: byId.get(r.id)!,
+      present: r.present ?? 0,
+      held: r.held ?? 0,
+      pct: r.pct,
+    }));
+  });
+  return { ...list, summary };
 }
 
 /** Students marked absent on a day (default today), for the absent-alert queue. */

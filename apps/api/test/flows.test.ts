@@ -61,7 +61,7 @@ describe('students', () => {
       rows: [row(1), { ...row(2), parentPhone: '12' }],
     });
     expect(bad.status).toBe(422);
-    expect((await owner.get('/students?q=Bulk')).body).toHaveLength(0);
+    expect((await owner.get('/students?q=Bulk')).body.items).toHaveLength(0);
     const ok = await owner.post('/students/import', { rows: [row(1), row(2)] });
     expect(ok.status).toBe(200);
     expect(ok.body).toHaveLength(2);
@@ -70,7 +70,7 @@ describe('students', () => {
 
 describe('fees', () => {
   it('records a payment once per idempotency key, allocates oldest first and voids it back', async () => {
-    const s = (await owner.get('/students?q=KC-T-001')).body[0];
+    const s = (await owner.get('/students?q=KC-T-001')).body.items[0];
     const pay = { amount: 20000, mode: 'UPI', date: today(), reference: '' };
     const key = { 'idempotency-key': 'test-key-1' };
     const r1 = await owner.post(`/students/${s.id}/payments`, pay, key);
@@ -98,7 +98,7 @@ describe('fees', () => {
   });
 
   it('rejects future payment dates and bank transfers without a reference', async () => {
-    const s = (await owner.get('/students?q=KC-T-001')).body[0];
+    const s = (await owner.get('/students?q=KC-T-001')).body.items[0];
     const base = {
       amount: 100,
       mode: 'UPI',

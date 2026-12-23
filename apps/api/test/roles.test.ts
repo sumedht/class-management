@@ -24,9 +24,10 @@ describe('teacher privacy', () => {
   it('never sends fee or parent fields to a teacher', async () => {
     const list = await teacher.get('/students');
     expect(list.status).toBe(200);
-    expect(list.body.length).toBeGreaterThan(0);
-    for (const s of list.body) for (const f of PRIVATE_FIELDS) expect(s).not.toHaveProperty(f);
-    const one = await teacher.get(`/students/${list.body[0].id}`);
+    expect(list.body.items.length).toBeGreaterThan(0);
+    for (const s of list.body.items)
+      for (const f of PRIVATE_FIELDS) expect(s).not.toHaveProperty(f);
+    const one = await teacher.get(`/students/${list.body.items[0].id}`);
     for (const f of PRIVATE_FIELDS) expect(one.body).not.toHaveProperty(f);
   });
 
@@ -44,13 +45,13 @@ describe('teacher privacy', () => {
     expect((await teacher.get(`/students?batchId=${other.id}`)).status).toBe(403);
     expect((await teacher.get(`/attendance?batchId=${other.id}&date=2026-01-01`)).status).toBe(403);
     const students = await owner.get(`/students?batchId=${other.id}`);
-    expect((await teacher.get(`/students/${students.body[0].id}`)).status).toBe(403);
+    expect((await teacher.get(`/students/${students.body.items[0].id}`)).status).toBe(403);
   });
 
   it('does not let a teacher search by parent phone', async () => {
-    const s = (await owner.get('/students')).body[0];
+    const s = (await owner.get('/students')).body.items[0];
     const hits = await teacher.get(`/students?q=${s.parentPhone}`);
-    expect(hits.body).toHaveLength(0);
+    expect(hits.body.items).toHaveLength(0);
   });
 
   it.each([
@@ -58,6 +59,8 @@ describe('teacher privacy', () => {
     ['GET', '/fees/summary'],
     ['GET', '/fees/dues?tab=overdue'],
     ['GET', '/receipts'],
+    ['GET', '/finance/entries'],
+    ['GET', '/reports/exports'],
     ['GET', '/receipts/KC-2026-27-0001'],
     ['POST', '/receipts/KC-2026-27-0001/void'],
     ['GET', '/students/KC11A-001/ledger'],

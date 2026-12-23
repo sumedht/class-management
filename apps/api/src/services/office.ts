@@ -1,5 +1,6 @@
 /** Owner-only office screens: enquiries, staff, expenses, reports. */
 import {
+  ENQUIRY_TABS,
   enquirySchema,
   fullName,
   enquiryUpdateSchema,
@@ -8,21 +9,38 @@ import {
   staffSchema,
   type Enquiry,
   type EnquiryInput,
+  type EnquiryPage,
+  type EnquiryTab,
   type EnquiryUpdateInput,
   type Expense,
   type ExpenseInput,
   type ExpensePayInput,
   type FinanceMonth,
+  type Paged,
   type StaffInput,
   type StaffMember,
 } from '@kc/shared';
-import { and, between, desc, eq, inArray, isNull, lt, ne, or } from 'drizzle-orm';
+import {
+  and,
+  between,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { hashSecret, newPin, requireOwner, revokeSessions, type Actor } from '../lib/auth';
 import { addDays, addMonths, friendlyStamp, monthStart, today } from '../lib/dates';
 import { conflict, invalid, notFound, parse } from '../lib/errors';
 import { modeFromDb, modeToDb, toPaise, toRupees } from '../lib/money';
+import { likeOf, paged } from '../lib/paging';
 import { collectedSince } from './fees';
 import { isUuid } from './common';
 
@@ -41,14 +59,48 @@ const toEnquiry = (e: typeof enquiries.$inferSelect): Enquiry => ({
   nextFollowUp: e.nextFollowUp,
 });
 
-export async function listEnquiries(db: DbOrTx, actor: Actor | null) {
+/** One page of a tab: 'today' (open follow-ups due by today) or a stage. No tab: every stage. */
+export async function listEnquiries(
+  db: DbOrTx,
+  actor: Actor | null,
+  opts: { tab?: string; source?: string; q?: string; page?: string } = {},
+): Promise<EnquiryPage> {
   requireOwner(actor);
-  const rows = await db
-    .select()
+  const live = isNull(enquiries.deletedAt);
+  const inTab = (tab: EnquiryTab) =>
+    tab === 'today'
+      ? sql`(${enquiries.nextFollowUp} <= ${today()} and ${enquiries.stage} not in ('Admitted', 'Not interested'))`
+      : eq(enquiries.stage, tab);
+  const tab = ENQUIRY_TABS.find((t) => t === opts.tab);
+  const like = likeOf(opts.q);
+  const where = and(
+    live,
+    tab ? inTab(tab) : undefined,
+    opts.source ? eq(enquiries.source, opts.source) : undefined,
+    like ? or(ilike(enquiries.studentName, like), ilike(enquiries.phone, like)) : undefined,
+  );
+  const list = await paged(opts.page, db.$count(enquiries, where), async (limit, offset) => {
+    const rows = await db
+      .select()
+      .from(enquiries)
+      .where(where)
+      .orderBy(desc(enquiries.createdAt), desc(enquiries.id))
+      .limit(limit)
+      .offset(offset);
+    return rows.map(toEnquiry);
+  });
+  const n = (cond: SQL) => sql<number>`(count(*) filter (where ${cond}))::int`;
+  const [counts] = await db
+    .select({
+      all: sql<number>`count(*)::int`,
+      ...(Object.fromEntries(ENQUIRY_TABS.map((t) => [t, n(inTab(t))])) as Record<
+        EnquiryTab,
+        SQL<number>
+      >),
+    })
     .from(enquiries)
-    .where(isNull(enquiries.deletedAt))
-    .orderBy(desc(enquiries.createdAt));
-  return rows.map(toEnquiry);
+    .where(live);
+  return { ...list, counts: counts! };
 }
 
 export async function getEnquiry(db: DbOrTx, actor: Actor | null, id: string) {
@@ -144,14 +196,25 @@ async function toStaff(
   }));
 }
 
-export async function listStaff(db: DbOrTx, actor: Actor | null) {
+export async function listStaff(
+  db: DbOrTx,
+  actor: Actor | null,
+  page?: string,
+): Promise<Paged<StaffMember>> {
   requireOwner(actor);
-  const rows = await db
-    .select()
-    .from(staffUsers)
-    .where(eq(staffUsers.role, 'teacher'))
-    .orderBy(staffUsers.fullName);
-  return toStaff(db, rows);
+  const where = eq(staffUsers.role, 'teacher');
+  return paged(page, db.$count(staffUsers, where), async (limit, offset) =>
+    toStaff(
+      db,
+      await db
+        .select()
+        .from(staffUsers)
+        .where(where)
+        .orderBy(desc(staffUsers.createdAt), desc(staffUsers.id))
+        .limit(limit)
+        .offset(offset),
+    ),
+  );
 }
 
 async function staffById(db: DbOrTx, id: string) {
@@ -253,24 +316,47 @@ const toExpense = (e: typeof expenses.$inferSelect): Expense => ({
   paid: e.paid,
 });
 
+/** This month's entries, plus anything still unpaid from earlier months. */
+const monthEntries = (from: string) =>
+  and(
+    isNull(expenses.deletedAt),
+    or(
+      between(expenses.spentOn, from, addDays(addMonths(from, 1), -1)),
+      and(eq(expenses.paid, false), lt(expenses.spentOn, from)),
+    ),
+  );
+
+/** One page of the entries behind `financeMonth`, newest first. */
+export async function financeEntries(
+  db: DbOrTx,
+  actor: Actor | null,
+  opts: { filter?: string; page?: string } = {},
+): Promise<Paged<Expense>> {
+  requireOwner(actor);
+  const where = and(
+    monthEntries(monthStart(today())),
+    opts.filter === 'salary'
+      ? eq(expenses.category, 'Salary')
+      : opts.filter === 'expense'
+        ? ne(expenses.category, 'Salary')
+        : undefined,
+  );
+  return paged(opts.page, db.$count(expenses, where), async (limit, offset) => {
+    const rows = await db
+      .select()
+      .from(expenses)
+      .where(where)
+      .orderBy(desc(expenses.spentOn), desc(expenses.createdAt), desc(expenses.id))
+      .limit(limit)
+      .offset(offset);
+    return rows.map(toExpense);
+  });
+}
+
 export async function financeMonth(db: DbOrTx, actor: Actor | null): Promise<FinanceMonth> {
   requireOwner(actor);
   const from = monthStart(today());
-  const to = addDays(addMonths(from, 1), -1);
-  const rows = await db
-    .select()
-    .from(expenses)
-    // This month's entries, plus anything still unpaid from earlier months.
-    .where(
-      and(
-        isNull(expenses.deletedAt),
-        or(
-          between(expenses.spentOn, from, to),
-          and(eq(expenses.paid, false), lt(expenses.spentOn, from)),
-        ),
-      ),
-    )
-    .orderBy(desc(expenses.paid), desc(expenses.spentOn), desc(expenses.createdAt));
+  const rows = await db.select().from(expenses).where(monthEntries(from));
   const entries = rows.map(toExpense);
   // Totals count what belongs to this month (paid or still owed); older unpaid entries are
   // listed so they are not forgotten, and counted only in `unpaid`.
@@ -290,7 +376,6 @@ export async function financeMonth(db: DbOrTx, actor: Actor | null): Promise<Fin
     byCategory: [...byCategory.entries()]
       .map(([category, amount]) => ({ category, amount }))
       .sort((x, y) => y.amount - x.amount),
-    entries,
   };
 }
 

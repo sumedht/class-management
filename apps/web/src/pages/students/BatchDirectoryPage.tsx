@@ -5,6 +5,7 @@ import { EyeOff, Search } from 'lucide-react';
 import { api } from '../../api/client';
 import { useSession } from '../../auth/useSession';
 import { Page } from '../../components/AppShell';
+import { Pager, usePaged } from '../../components/Paging';
 import {
   Avatar,
   Button,
@@ -24,11 +25,11 @@ export function BatchDirectoryPage() {
   const [q, setQ] = useState(search.q ?? '');
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
   const batchId = search.batch ?? batches.data?.[0]?.id;
-  const students = useQuery({
-    queryKey: ['students', batchId, search.q],
-    queryFn: () => api.students.list({ batchId, q: search.q }),
-    enabled: !!batchId,
-  });
+  const [students, setPage] = usePaged(
+    ['students', batchId, search.q],
+    (page) => api.students.list({ batchId, q: search.q, page }),
+    { enabled: !!batchId },
+  );
   useEffect(() => setQ(search.q ?? ''), [search.q]);
 
   const batch = batches.data?.find((b) => b.id === batchId);
@@ -89,7 +90,7 @@ export function BatchDirectoryPage() {
               <ListSkeleton />
             ) : students.isError ? (
               <ErrorState error={students.error} onRetry={() => students.refetch()} />
-            ) : students.data.length === 0 ? (
+            ) : students.data.total === 0 ? (
               <EmptyState
                 icon={<Search className="size-7" />}
                 title={search.q ? 'No students match' : 'No students in this batch'}
@@ -107,7 +108,7 @@ export function BatchDirectoryPage() {
               />
             ) : (
               <ul className="divide-y divide-line">
-                {students.data.map((s) => (
+                {students.data.items.map((s) => (
                   <li key={s.id}>
                     <Link
                       to="/students/$studentId"
@@ -132,6 +133,7 @@ export function BatchDirectoryPage() {
                 ))}
               </ul>
             )}
+            <Pager data={students.data} onPage={setPage} />
           </Card>
         </>
       )}

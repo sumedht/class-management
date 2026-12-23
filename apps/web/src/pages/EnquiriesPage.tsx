@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   CalendarDays,
@@ -22,10 +22,12 @@ import {
   type Enquiry,
   type EnquiryInput,
   type EnquiryStage,
+  type EnquiryTab,
   enquirySchema,
 } from '@kc/shared';
 import { ApiError, api } from '../api/client';
 import { Page } from '../components/AppShell';
+import { Pager, usePaged } from '../components/Paging';
 import { DateInput } from '../components/DateInput';
 import {
   Avatar,
@@ -46,7 +48,6 @@ import {
   useToast,
 } from '../components/ui';
 
-type Tab = 'today' | 'New' | 'Follow-up' | 'Demo class' | 'Admitted' | 'Not interested';
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 
 const stageTone = (s: Enquiry['stage']) =>
@@ -61,29 +62,19 @@ const stageTone = (s: Enquiry['stage']) =>
           : 'muted';
 
 export function EnquiriesPage() {
-  const list = useQuery({ queryKey: ['enquiries'], queryFn: api.enquiries.list });
-  const [tab, setTab] = useState<Tab>('today');
+  const [tab, setTab] = useState<EnquiryTab>('today');
   const [source, setSource] = useState<string>();
   const [q, setQ] = useState('');
+  const [list, setPage] = usePaged(['enquiries', tab, source, q], (page) =>
+    api.enquiries.list({ tab, source, q, page }),
+  );
   const [adding, setAdding] = useState(false);
   const [updating, setUpdating] = useState<Enquiry | null>(null);
 
-  const all = list.data ?? [];
   const today = todayIso();
-  const rows = useMemo(
-    () =>
-      all.filter(
-        (e) =>
-          (tab === 'today'
-            ? e.nextFollowUp <= today && e.stage !== 'Admitted' && e.stage !== 'Not interested'
-            : e.stage === tab) &&
-          (!source || e.source === source) &&
-          (!q || e.name.toLowerCase().includes(q.toLowerCase()) || e.phone.includes(q)),
-      ),
-    [all, tab, source, q, today],
-  );
-  const count = (s: Tab) => all.filter((e) => e.stage === s).length;
-  const admitted = count('Admitted');
+  const counts = list.data?.counts;
+  const total = counts?.all ?? 0;
+  const admitted = counts?.Admitted ?? 0;
 
   return (
     <Page
@@ -100,29 +91,25 @@ export function EnquiriesPage() {
           label="Conversion · this season"
           icon={<TrendingUp className="size-4" />}
           tone="ok"
-          value={all.length ? `${Math.round((admitted / all.length) * 100)}%` : '–'}
-          sub={`${admitted} admitted of ${all.length}`}
+          value={total ? `${Math.round((admitted / total) * 100)}%` : '–'}
+          sub={`${admitted} admitted of ${total}`}
         />
         <StatCard
           label="Today's follow-ups"
           icon={<Phone className="size-4" />}
           tone="warn"
-          value={
-            all.filter(
-              (e) => e.nextFollowUp <= today && !['Admitted', 'Not interested'].includes(e.stage),
-            ).length
-          }
+          value={counts?.today ?? '–'}
         />
         <StatCard
           label="Demo classes"
           icon={<CalendarDays className="size-4" />}
-          value={count('Demo class')}
+          value={counts?.['Demo class'] ?? '–'}
         />
         <StatCard
           label="New"
           icon={<Users className="size-4" />}
           tone="brand"
-          value={count('New')}
+          value={counts?.New ?? '–'}
         />
       </div>
       <Tabs
@@ -130,9 +117,7 @@ export function EnquiriesPage() {
         onChange={setTab}
         items={[
           { value: 'today', label: "Today's follow-ups" },
-          ...(['New', 'Follow-up', 'Demo class', 'Admitted', 'Not interested'] as const).map(
-            (s) => ({ value: s, label: s, count: count(s) }),
-          ),
+          ...ENQUIRY_STAGES.map((s) => ({ value: s, label: s, count: counts?.[s] })),
         ]}
       />
       <div className="my-4 flex flex-col gap-3 md:flex-row md:items-center">
@@ -162,7 +147,7 @@ export function EnquiriesPage() {
           <ListSkeleton />
         ) : list.isError ? (
           <ErrorState error={list.error} onRetry={() => list.refetch()} />
-        ) : rows.length === 0 ? (
+        ) : list.data.total === 0 ? (
           <EmptyState
             icon={<UserPlus className="size-7" />}
             title={
@@ -171,7 +156,7 @@ export function EnquiriesPage() {
           />
         ) : (
           <ul className="divide-y divide-line">
-            {rows.map((e) => {
+            {list.data.items.map((e) => {
               const overdue = e.nextFollowUp < today;
               return (
                 <li key={e.id} className="flex flex-wrap items-center gap-3 p-3">
@@ -238,17 +223,18 @@ export function EnquiriesPage() {
             })}
           </ul>
         )}
+        <Pager data={list.data} onPage={setPage} />
       </Card>
       <p className="mt-3 text-xs text-muted">
         Convert to Student copies name, phone and course into a new admission.
       </p>
-      {adding && <AddEnquiryModal onClose={() => setAdding(false)} />}
+      {adding && <AddEnquiryModal onAdded={() => setPage(1)} onClose={() => setAdding(false)} />}
       {updating && <UpdateStageModal enquiry={updating} onClose={() => setUpdating(null)} />}
     </Page>
   );
 }
 
-function AddEnquiryModal({ onClose }: { onClose: () => void }) {
+function AddEnquiryModal({ onAdded, onClose }: { onAdded: () => void; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [formError, setFormError] = useState<string | null>(null);
@@ -276,6 +262,7 @@ function AddEnquiryModal({ onClose }: { onClose: () => void }) {
     onSuccess: (e) => {
       qc.invalidateQueries({ queryKey: ['enquiries'] });
       toast('Enquiry added', { sub: e.name });
+      onAdded();
       onClose();
     },
     onError: (e) => setFormError(applyFieldErrors(e, setError as never)),

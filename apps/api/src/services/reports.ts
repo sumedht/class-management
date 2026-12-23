@@ -3,6 +3,8 @@
  * the table into the Excel or PDF file, so the same file code serves the real API and demo mode.
  */
 import {
+  type Paged,
+  type ReportExport,
   REPORTS,
   REPORT_KEYS,
   reportQuerySchema,
@@ -11,13 +13,14 @@ import {
   type ReportQuery,
   type ReportTable,
 } from '@kc/shared';
-import { and, asc, between, eq, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, between, desc, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbOrTx } from '../db/client';
 import { audit } from '../lib/audit';
 import { requireOwner, type Actor } from '../lib/auth';
 import { addMonths, daysBetween, monthStart, today } from '../lib/dates';
 import { invalid, notFound, parse } from '../lib/errors';
 import { modeFromDb, toRupees } from '../lib/money';
+import { paged } from '../lib/paging';
 import { isUuid, loadStudents, LOW_ATTENDANCE_PCT } from './common';
 import { paymentBatch } from './fees';
 import { loadTests } from './tests';
@@ -510,4 +513,49 @@ export async function buildReport(
     ...built,
     generatedAt: new Date().toISOString(),
   };
+}
+
+/** One page of the reports exported so far, newest first. Read from the audit log. */
+export async function listExports(
+  db: DbOrTx,
+  actor: Actor | null,
+  page?: string,
+): Promise<Paged<ReportExport>> {
+  requireOwner(actor);
+  const { auditLogs: log } = schema;
+  const where = and(
+    eq(log.entityType, 'report'),
+    inArray(log.entityId, [...REPORT_KEYS]),
+    eq(log.action, 'report.export'),
+  );
+  return paged(page, db.$count(log, where), async (limit, offset) => {
+    const rows = await db
+      .select({ id: log.id, key: log.entityId, at: log.at, after: log.after })
+      .from(log)
+      .where(where)
+      .orderBy(desc(log.id))
+      .limit(limit)
+      .offset(offset);
+    const names = new Map(
+      (await db.select({ id: batches.id, name: batches.name }).from(batches)).map((b) => [
+        b.id,
+        b.name,
+      ]),
+    );
+    return rows.map((r) => {
+      const key = r.key as ReportKey;
+      const f = r.after as Filter & { format: ReportExport['format'] };
+      const batchName = f.batchId ? (names.get(f.batchId) ?? 'Deleted batch') : null;
+      return {
+        id: r.id,
+        key,
+        format: f.format,
+        from: f.from,
+        to: f.to,
+        ...(f.batchId ? { batchId: f.batchId } : {}),
+        subtitle: reportSubtitle(key, f, batchName),
+        at: r.at.toISOString(),
+      };
+    });
+  });
 }

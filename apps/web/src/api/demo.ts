@@ -18,6 +18,16 @@ import {
   type Batch,
   type BatchDetail,
   type BatchInput,
+  type BatchPage,
+  type Enquiry,
+  type EnquiryPage,
+  type EnquiryTab,
+  type ExpenseFilter,
+  type MonthlyAttendancePage,
+  type Paged,
+  type ReportExport,
+  ENQUIRY_TABS,
+  PAGE_SIZE,
   type DueItem,
   type EnquiryInput,
   type EnquiryUpdateInput,
@@ -34,6 +44,9 @@ import {
   type SessionUser,
   type StaffInput,
   type Student,
+  type StudentFilter,
+  type StudentPage,
+  type StudentTestResult,
   type StudentForOwner,
   type StudentInput,
   type StudentPublic,
@@ -72,6 +85,16 @@ async function mock<T>(fn: () => T): Promise<T> {
   return fn();
 }
 
+/** One page of a list that is already filtered and newest first, as the server answers it. */
+function paged<T>(rows: T[], asked?: string): Paged<T> {
+  const last = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(asked) || 1), last);
+  const items = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  return { items, total: rows.length, page, pageSize: PAGE_SIZE };
+}
+const latest = <T extends { date: string }>(rows: T[]) =>
+  [...rows].sort((a, b) => b.date.localeCompare(a.date));
+
 function me(): SessionUser {
   const u = session.get();
   if (!u) throw new ApiError(401, 'Your session has ended. Please sign in again.');
@@ -99,6 +122,9 @@ function toPublic(s: StudentForOwner): StudentPublic {
   const { id, name, rollNo, batchId, batchName, attendancePct, status } = s;
   return { id, name, rollNo, batchId, batchName, attendancePct, status };
 }
+
+/** Reports exported in this session, newest first. */
+const exported: ReportExport[] = [];
 
 /** Plans edited in this session; everyone else has the standard 3-installment plan. */
 const plans: Record<string, { no: number; amount: number; dueDate: string }[]> = {};
@@ -291,8 +317,8 @@ export const demoApi = {
           { month: 'N', lakh: 16.1, current: false },
           { month: 'D', lakh: 18.45, current: true },
         ],
-        overdue: overdue.sort((a, b) => b.daysOverdue - a.daysOverdue),
-        lowAttendance: all.filter((s) => s.attendancePct < 75).map(toPublic),
+        overdueCount: overdue.length,
+        lowAttendanceCount: all.filter((s) => s.attendancePct < 75).length,
       };
     }),
 
@@ -302,7 +328,14 @@ export const demoApi = {
         const u = requireStaff();
         return db.batches.filter((b) => b.isActive && canSeeBatch(u, b.id));
       }),
-    all: () => mock((): BatchDetail[] => (requireOwner(), db.batches.map(batchDetail))),
+    all: (page?: string) =>
+      mock((): BatchPage => {
+        requireOwner();
+        return {
+          ...paged(db.batches.map(batchDetail).reverse(), page),
+          open: db.batches.filter((b) => b.isActive).length,
+        };
+      }),
     create: (input: BatchInput) =>
       mock((): BatchDetail => {
         requireOwner();
@@ -343,13 +376,12 @@ export const demoApi = {
   },
 
   students: {
-    list: (filter: { batchId?: string; q?: string; status?: 'left' } = {}) =>
-      mock((): Student[] => {
+    list: (filter: { batchId?: string; q?: string; filter?: StudentFilter; page?: string } = {}) =>
+      mock((): StudentPage => {
         const u = requireStaff();
         const q = filter.q?.trim().toLowerCase();
-        const rows = db.students.filter(
+        const found = db.students.filter(
           (s) =>
-            s.status === (filter.status ?? 'active') &&
             canSeeBatch(u, s.batchId) &&
             (!filter.batchId || s.batchId === filter.batchId) &&
             (!q ||
@@ -357,7 +389,40 @@ export const demoApi = {
               s.rollNo.toLowerCase().includes(q) ||
               (u.role === 'owner' && s.parentPhone.includes(q))),
         );
-        return u.role === 'owner' ? rows : rows.map(toPublic);
+        const is: Record<'all' | StudentFilter, (s: StudentForOwner) => boolean> = {
+          all: (s) => s.status === 'active',
+          overdue: (s) => is.all(s) && s.feeStatus === 'overdue',
+          soon: (s) => is.all(s) && s.feeStatus === 'due-soon',
+          low: (s) => is.all(s) && s.attendancePct < 75,
+          left: (s) => s.status !== 'active',
+        };
+        if (u.role !== 'owner')
+          return paged(found.filter(is.all).reverse().map(toPublic), filter.page);
+        const count = (f: keyof typeof is) => found.filter(is[f]).length;
+        return {
+          ...paged(found.filter(is[filter.filter ?? 'all']).reverse(), filter.page),
+          counts: {
+            all: count('all'),
+            overdue: count('overdue'),
+            soon: count('soon'),
+            low: count('low'),
+            left: count('left'),
+          },
+        };
+      }),
+    tests: (id: string, page?: string) =>
+      mock((): Paged<StudentTestResult> => {
+        const u = requireStaff();
+        const s = db.students.find((x) => x.id === id) ?? notFound('Student');
+        if (!canSeeBatch(u, s.batchId))
+          throw new ApiError(403, 'This student is not in your batches.');
+        const results = latest(db.tests).flatMap((t) => {
+          const row = canSeeBatch(u, t.batchId) && t.rows.find((r) => r.studentId === s.id);
+          if (!row) return [];
+          const { rows: _rows, batchId: _batch, ...test } = t;
+          return [{ ...test, marks: row.marks, absent: row.absent }];
+        });
+        return paged(results, page);
       }),
     get: (id: string) =>
       mock((): Student => {
@@ -489,11 +554,11 @@ export const demoApi = {
           absentIds: Object.keys(marks).filter((k) => marks[k] === 'A'),
         };
       }),
-    monthly: (batchId: string) =>
-      mock(() => {
+    monthly: (batchId: string, page?: string) =>
+      mock((): MonthlyAttendancePage => {
         const u = requireStaff();
         if (!canSeeBatch(u, batchId)) throw new ApiError(403, 'This batch is not assigned to you.');
-        return db.students
+        const rows = db.students
           .filter((s) => s.batchId === batchId && s.status === 'active')
           .map((s) => {
             const h = db.attendanceHistory[s.id] ?? [];
@@ -506,6 +571,14 @@ export const demoApi = {
             };
           })
           .sort((a, b) => a.pct - b.pct);
+        return {
+          ...paged(rows, page),
+          summary: {
+            average: rows.length ? rows.reduce((a, r) => a + r.pct, 0) / rows.length : 0,
+            perfect: rows.filter((r) => r.pct === 100).length,
+            belowIds: rows.filter((r) => r.pct < 75).map((r) => r.student.id),
+          },
+        };
       }),
   },
 
@@ -558,8 +631,11 @@ export const demoApi = {
           leftOwingStudents: left.length,
         };
       }),
-    dues: (tab: 'overdue' | 'soon' | 'paid', filter: { batchId?: string; q?: string } = {}) =>
-      mock((): DueItem[] => {
+    dues: (
+      tab: 'overdue' | 'soon' | 'paid',
+      filter: { batchId?: string; q?: string; page?: string } = {},
+    ) =>
+      mock((): Paged<DueItem> => {
         requireOwner();
         const q = filter.q?.trim().toLowerCase();
         const studs = db.students.filter(
@@ -571,23 +647,29 @@ export const demoApi = {
               s.parentPhone.includes(q)),
         );
         if (tab === 'paid')
-          return db.receipts
-            .filter((r) => !r.voided && studs.some((s) => s.id === r.studentId))
-            .map((r) => ({
-              studentId: r.studentId,
-              studentName: r.studentName,
-              batchName: r.batchName,
-              installment: r.installmentLabel,
-              dueDate: r.date,
-              amount: r.amount,
-              daysOverdue: 0,
-            }));
+          return paged(
+            latest(db.receipts)
+              .filter((r) => !r.voided && studs.some((s) => s.id === r.studentId))
+              .map((r) => ({
+                studentId: r.studentId,
+                studentName: r.studentName,
+                batchName: r.batchName,
+                installment: r.installmentLabel,
+                dueDate: r.date,
+                amount: r.amount,
+                daysOverdue: 0,
+              })),
+            filter.page,
+          );
         const dues = studs.filter((s) => s.status === 'active').flatMap(duesFor);
-        return tab === 'overdue'
-          ? dues.filter((d) => d.daysOverdue > 0).sort((a, b) => b.daysOverdue - a.daysOverdue)
-          : dues
-              .filter((d) => d.daysOverdue <= 0 && d.daysOverdue >= -7)
-              .sort((a, b) => b.daysOverdue - a.daysOverdue);
+        return paged(
+          tab === 'overdue'
+            ? dues.filter((d) => d.daysOverdue > 0).sort((a, b) => a.daysOverdue - b.daysOverdue)
+            : dues
+                .filter((d) => d.daysOverdue <= 0 && d.daysOverdue >= -7)
+                .sort((a, b) => b.daysOverdue - a.daysOverdue),
+          filter.page,
+        );
       }),
     ledger: (studentId: string) =>
       mock(() => {
@@ -598,7 +680,6 @@ export const demoApi = {
         return {
           student: s,
           installments: installmentsFor(s),
-          receipts: db.receipts.filter((r) => r.studentId === s.id),
         };
       }),
     updatePlan: (studentId: string, input: InstallmentPlanInput) =>
@@ -630,7 +711,6 @@ export const demoApi = {
         return {
           student: s,
           installments: installmentsFor(s),
-          receipts: db.receipts.filter((r) => r.studentId === s.id),
         };
       }),
     recordPayment: (studentId: string, input: PaymentInput, _requestKey?: string) =>
@@ -670,12 +750,20 @@ export const demoApi = {
   },
 
   receipts: {
-    list: (q = '') =>
+    list: ({ q = '', studentId, page }: { q?: string; studentId?: string; page?: string } = {}) =>
       mock(() => {
         requireOwner();
         const t = q.trim().toLowerCase();
-        return db.receipts.filter(
-          (r) => !t || r.no.toLowerCase().includes(t) || r.studentName.toLowerCase().includes(t),
+        return paged(
+          latest(db.receipts).filter(
+            (r) =>
+              (!studentId || r.studentId === studentId) &&
+              (!t ||
+                r.no.toLowerCase().includes(t) ||
+                r.studentName.toLowerCase().includes(t) ||
+                r.rollNo.toLowerCase().includes(t)),
+          ),
+          page,
         );
       }),
     get: (no: string) =>
@@ -706,10 +794,13 @@ export const demoApi = {
   },
 
   tests: {
-    list: () =>
+    list: (page?: string) =>
       mock(() => {
         const u = requireStaff();
-        return db.tests.filter((t) => canSeeBatch(u, t.batchId));
+        return paged(
+          latest(db.tests).filter((t) => canSeeBatch(u, t.batchId)),
+          page,
+        );
       }),
     get: (id: string) =>
       mock(() => {
@@ -760,7 +851,27 @@ export const demoApi = {
   },
 
   enquiries: {
-    list: () => mock(() => (requireOwner(), [...db.enquiries])),
+    list: (query: { tab?: EnquiryTab; source?: string; q?: string; page?: string } = {}) =>
+      mock((): EnquiryPage => {
+        requireOwner();
+        const inTab = (e: Enquiry, tab: EnquiryTab) =>
+          tab === 'today'
+            ? e.nextFollowUp <= db.daysFromToday(0) &&
+              e.stage !== 'Admitted' &&
+              e.stage !== 'Not interested'
+            : e.stage === tab;
+        const { tab, source } = query;
+        const q = query.q?.trim().toLowerCase();
+        const rows = db.enquiries.filter(
+          (e) =>
+            (!tab || inTab(e, tab)) &&
+            (!source || e.source === source) &&
+            (!q || e.name.toLowerCase().includes(q) || e.phone.includes(q)),
+        );
+        const counts = { all: db.enquiries.length } as EnquiryPage['counts'];
+        for (const t of ENQUIRY_TABS) counts[t] = db.enquiries.filter((e) => inTab(e, t)).length;
+        return { ...paged(rows, query.page), counts };
+      }),
     create: (input: EnquiryInput) =>
       mock(() => {
         requireOwner();
@@ -796,7 +907,7 @@ export const demoApi = {
   },
 
   staff: {
-    list: () => mock(() => (requireOwner(), [...db.staff])),
+    list: (page?: string) => mock(() => (requireOwner(), paged([...db.staff].reverse(), page))),
     create: (input: StaffInput) =>
       mock(() => {
         requireOwner();
@@ -852,10 +963,15 @@ export const demoApi = {
           byCategory: [...byCategory.entries()]
             .map(([category, amount]) => ({ category, amount }))
             .sort((a, b) => b.amount - a.amount),
-          entries: [...db.expenses].sort(
-            (a, b) => Number(b.paid) - Number(a.paid) || b.date.localeCompare(a.date),
-          ),
         };
+      }),
+    entries: ({ filter, page }: { filter?: ExpenseFilter; page?: string } = {}) =>
+      mock(() => {
+        requireOwner();
+        const rows = latest(db.expenses).filter(
+          (e) => !filter || (filter === 'salary') === (e.category === 'Salary'),
+        );
+        return paged(rows, page);
       }),
     addExpense: (input: ExpenseInput) =>
       mock(() => {
@@ -889,8 +1005,17 @@ export const demoApi = {
       mock((): ReportTable => {
         requireOwner();
         const q = validate<ReturnType<typeof reportQuerySchema.parse>>(reportQuerySchema, query);
-        return buildDemoReport(key, q, installmentsFor);
+        const table = buildDemoReport(key, q, installmentsFor);
+        exported.unshift({
+          ...q,
+          id: exported.length + 1,
+          key,
+          subtitle: table.subtitle,
+          at: table.generatedAt,
+        });
+        return table;
       }),
+    exports: (page?: string) => mock(() => (requireOwner(), paged(exported, page))),
   },
 
   parent: {

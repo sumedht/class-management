@@ -76,6 +76,17 @@ export function client(app: FastifyInstance, cookie?: string) {
   };
 }
 
+/** Every record of a paged list, read page by page as the screens do. */
+export async function all(c: Client, url: string) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const r = await c.get(`${url}${url.includes('?') ? '&' : '?'}page=${page}`);
+    if (r.status !== 200) throw new Error(r.raw.body);
+    items.push(...r.body.items);
+    if (page * r.body.pageSize >= r.body.total) return items;
+  }
+}
+
 export type Client = Awaited<ReturnType<typeof signIn>>;
 
 let n = 0;

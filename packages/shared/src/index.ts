@@ -371,21 +371,39 @@ export interface SessionUser {
   batchIds: string[];
 }
 
+/** Every list is loaded this many records at a time, newest first. */
+export const PAGE_SIZE = 10;
+
+/** One page of a list. `total` counts every record that matches the search and filters. */
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  /** Starts at 1. */
+  page: number;
+  pageSize: number;
+}
+
 export interface Batch {
   id: string;
   name: string;
   course: string;
   /** Active students. */
   studentCount: number;
+  /** Roll numbers of new students start with this. */
+  rollPrefix: string;
 }
 
 /** What the owner's Batches screen shows, closed batches included. */
 export interface BatchDetail extends Batch {
   academicYear: string;
-  rollPrefix: string;
   isActive: boolean;
   /** Nothing was ever recorded for it, so it can be deleted. */
   canDelete: boolean;
+}
+
+/** The owner's Batches screen: one page, plus how many batches are open in all. */
+export interface BatchPage extends Paged<BatchDetail> {
+  open: number;
 }
 
 /** Fields a teacher may see. */
@@ -417,6 +435,14 @@ export type Student = StudentPublic | StudentForOwner;
 
 export function hasFeeFields(s: Student): s is StudentForOwner {
   return 'totalFee' in s;
+}
+
+export const STUDENT_FILTERS = ['overdue', 'soon', 'low', 'left'] as const;
+export type StudentFilter = (typeof STUDENT_FILTERS)[number];
+
+export interface StudentPage extends Paged<Student> {
+  /** Owner only: how many students match the batch and search, for each filter chip. */
+  counts?: Record<'all' | StudentFilter, number>;
 }
 
 export interface Installment {
@@ -472,6 +498,25 @@ export interface Test {
   rows: TestResultRow[];
 }
 
+/** One student's line in a test, for the student profile. */
+export interface StudentTestResult {
+  id: string;
+  name: string;
+  subject: string;
+  date: string;
+  maxMarks: number;
+  marks: number | null;
+  absent: boolean;
+}
+
+export const ENQUIRY_TABS = ['today', ...ENQUIRY_STAGES] as const;
+export type EnquiryTab = (typeof ENQUIRY_TABS)[number];
+
+export interface EnquiryPage extends Paged<Enquiry> {
+  /** Every enquiry, whatever the search and filters. `today`: open follow-ups due by today. */
+  counts: Record<'all' | EnquiryTab, number>;
+}
+
 export interface Enquiry {
   id: string;
   name: string;
@@ -515,8 +560,8 @@ export interface DashboardData {
   collectedMonth: number;
   overdueTotal: number;
   feeChart: { month: string; lakh: number; current: boolean }[];
-  overdue: DueItem[];
-  lowAttendance: StudentPublic[];
+  overdueCount: number;
+  lowAttendanceCount: number;
 }
 
 export interface AttendanceRow {
@@ -540,6 +585,11 @@ export interface MonthlyAttendanceRow {
   present: number;
   held: number;
   pct: number;
+}
+
+export interface MonthlyAttendancePage extends Paged<MonthlyAttendanceRow> {
+  /** Over every active student of the batch. */
+  summary: { average: number; perfect: number; belowIds: string[] };
 }
 
 export interface WaRecipient {
@@ -572,7 +622,6 @@ export interface FeeSummary {
 export interface Ledger {
   student: StudentForOwner;
   installments: Installment[];
-  receipts: Receipt[];
 }
 
 export interface FinanceMonth {
@@ -583,8 +632,10 @@ export interface FinanceMonth {
   unpaid: number;
   profit: number;
   byCategory: { category: string; amount: number }[];
-  entries: Expense[];
 }
+
+export const EXPENSE_FILTERS = ['salary', 'expense'] as const;
+export type ExpenseFilter = (typeof EXPENSE_FILTERS)[number];
 
 /* ------------------------------------------------------------------ reports */
 
@@ -690,6 +741,18 @@ export interface ReportTable {
   /** Sums shown in a bold last row, keyed like the columns. */
   totals?: Record<string, ReportCell>;
   generatedAt: string;
+}
+
+/** One line of the "Recent exports" list. */
+export interface ReportExport {
+  id: number;
+  key: ReportKey;
+  format: ReportFormat;
+  from: string;
+  to: string;
+  batchId?: string;
+  subtitle: string;
+  at: string;
 }
 
 export interface ParentTestResult {
