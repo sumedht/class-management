@@ -1,34 +1,72 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, LogOut } from 'lucide-react';
-import type { ExamPaper, ExamRoomState } from '@kc/shared';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2 } from 'lucide-react';
+import type { ExamPaper, ExamRoomState, RoomHome, RoomTest, SavedQuestion } from '@kc/shared';
 import { ApiError, DEMO_MODE } from '../../api/client';
 import { examRoom, forgetPictures } from '../../api/examRoom';
-import { Button, Card, Field, Input } from '../../components/ui';
-import { ResultView } from './ResultView';
+import { Button, Card, Field, Input, Skeleton } from '../../components/ui';
+import { AnalysisTab } from './AnalysisTab';
+import { HomeTab } from './HomeTab';
+import { Logo, Panel, Shell, type Tab, Title } from './Shell';
+import { Solutions } from './Solutions';
+import { Rules, WaitingScreen } from './StartTest';
+import { TestsTab } from './TestsTab';
+import { Toppers } from './Toppers';
 import { Writing } from './Writing';
-import { Bubble, STATUSES } from './palette';
 import { AWAY_LIMIT_S, type Finish } from './useExamEngine';
 
 const textOf = (e: unknown) =>
   e instanceof ApiError ? e.message : 'Something went wrong. Please try again.';
 const isOut = (e: unknown) => e instanceof ApiError && e.status === 401;
 
-/** The student's side of an online exam, for a lab PC. Address: /exam */
+/** What is open on top of the menu pages. */
+type Over =
+  | { at: 'rules'; test: RoomTest }
+  | { at: 'waiting' }
+  | { at: 'finished'; why: Finish }
+  | { at: 'toppers' }
+  | { at: 'questions'; title: string; list: SavedQuestion[] }
+  | null;
+
+/** The student's side of online exams, for a lab PC. Address: /exam */
 export function ExamRoomPage() {
   const [state, setState] = useState<ExamRoomState | null>(null);
+  const [home, setHome] = useState<RoomHome | null>(null);
   const [paper, setPaper] = useState<ExamPaper | null>(null);
   const [loading, setLoading] = useState(!DEMO_MODE);
   const [message, setMessage] = useState<string | null>(null);
-  const [why, setWhy] = useState<Finish | null>(null);
+  const [tab, setTab] = useState<Tab>('home');
+  const [over, setOver] = useState<Over>(null);
+  /** Changes with every press on the menu, so a page always opens at its start. */
+  const [visit, setVisit] = useState(0);
+  const [examId, setExamId] = useState<string | null>(null);
 
   const signedOut = useCallback((text: string | null = null) => {
     forgetPictures();
     setPaper(null);
     setState(null);
-    setWhy(null);
+    setHome(null);
+    setOver(null);
+    setTab('home');
+    setExamId(null);
     setMessage(text);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   }, []);
+  const failed = useCallback(
+    (e: unknown) => {
+      if (isOut(e)) signedOut(textOf(e));
+      else setMessage(textOf(e));
+    },
+    [signedOut],
+  );
+
+  const loadHome = useCallback(async () => {
+    try {
+      setHome(await examRoom.home());
+      setMessage(null);
+    } catch (e) {
+      failed(e);
+    }
+  }, [failed]);
 
   const refresh = useCallback(async () => {
     try {
@@ -38,7 +76,8 @@ export function ExamRoomPage() {
       setState(s);
       setMessage(null);
     } catch (e) {
-      if (isOut(e)) signedOut();
+      if (isOut(e))
+        signedOut(); // the usual first visit: just the sign-in form
       else setMessage(textOf(e));
     } finally {
       setLoading(false);
@@ -49,14 +88,30 @@ export function ExamRoomPage() {
     if (!DEMO_MODE) void refresh();
   }, [refresh]);
 
-  // Waiting for the teacher: start, more time, or results. Not needed while writing.
-  const writing = !!paper;
-  const waiting = !!state && !writing && !(state.phase === 'submitted' && state.resultsReleased);
+  // Home is read again whenever the test moves on: started, handed in, results out.
+  const stage = state && !paper ? `${state.exam.id}.${state.phase}.${state.resultsReleased}` : '';
   useEffect(() => {
-    if (!waiting) return;
+    if (stage) void loadHome();
+  }, [stage, loadHome]);
+
+  // Waiting for the teacher: start, more time, or results. Not needed while writing.
+  const watch = !!state && !paper && !(state.phase === 'submitted' && state.resultsReleased);
+  useEffect(() => {
+    if (!watch) return;
     const t = setInterval(() => void refresh(), 5000 + Math.random() * 2000);
     return () => clearInterval(t);
-  }, [waiting, refresh]);
+  }, [watch, refresh]);
+
+  // A result that comes out while the "handed in" page is open leads straight to it.
+  const released = !!state?.resultsReleased;
+  const shown = useRef(false);
+  useEffect(() => {
+    if (released && over?.at === 'finished' && !shown.current) {
+      shown.current = true;
+      setOver(null);
+      setTab('analysis');
+    }
+  }, [released, over]);
 
   if (DEMO_MODE)
     return (
@@ -81,8 +136,9 @@ export function ExamRoomPage() {
       <Writing
         state={state}
         paper={paper}
-        onFinished={(w) => {
-          setWhy(w);
+        onFinished={(why) => {
+          shown.current = false;
+          setOver({ at: 'finished', why });
           setPaper(null);
           setState({ ...state, phase: 'submitted' });
           if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -99,70 +155,176 @@ export function ExamRoomPage() {
       setMessage(textOf(e));
     }
   };
-  return (
-    <div className="min-h-full bg-canvas">
-      <header className="flex items-center gap-4 border-b border-line bg-white px-4 py-3 print:hidden">
-        <img src="/logo.png" alt="Kshirsagar Classes" className="h-9" />
-        <div className="min-w-0 flex-1 text-right text-sm">
-          <div className="truncate font-semibold">{state.student.name}</div>
-          <div className="num text-xs text-muted">{state.student.rollNo}</div>
-        </div>
-        <Button size="sm" variant="secondary" onClick={leave}>
-          <LogOut className="size-4" /> Sign out
-        </Button>
-      </header>
-      <div className="mx-auto max-w-4xl space-y-4 p-4 md:p-8">
-        {message && (
-          <p role="alert" className="rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">
-            {message}
+
+  if (over?.at === 'finished')
+    return (
+      <div className="exam-dark grid min-h-full place-items-center p-4">
+        <Panel className="max-w-lg text-center md:p-10">
+          <CheckCircle2 className="mx-auto size-14 text-ok" />
+          <h1 className="mt-4 font-display text-2xl font-bold">Your paper is handed in</h1>
+          <p className="mt-3 text-sm leading-relaxed text-ink-2">
+            {over.why === 'time' && 'Your time was over. '}
+            {over.why === 'staff' && 'The test was closed. '}
+            {over.why === 'away' &&
+              `You were out of the exam window for more than ${AWAY_LIMIT_S} seconds. If that was a mistake, tell your teacher now. `}
+            Every answer you saved is counted. Your teacher shows the results later. Sign in again
+            with the same PIN to see them.
           </p>
-        )}
-        <div className="text-sm font-semibold text-muted">{state.exam.name}</div>
-        {state.phase === 'submitted' ? (
-          state.resultsReleased ? (
-            <ResultView state={state} />
-          ) : (
-            <Card className="p-8 text-center">
-              <CheckCircle2 className="mx-auto size-12 text-ok" />
-              <h1 className="mt-3 font-display text-2xl font-bold">Your paper is handed in</h1>
-              <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-                {why === 'time' && 'Your time was over. '}
-                {why === 'staff' && 'The exam was closed. '}
-                {why === 'away' &&
-                  `You were out of the exam window for more than ${AWAY_LIMIT_S} seconds. If that was a mistake, tell your teacher now. `}
-                Every answer you saved is counted. Your teacher will show the results later. Sign in
-                again with the same PIN to see them.
-              </p>
-            </Card>
-          )
-        ) : state.phase === 'missed' ? (
-          <Card className="p-8 text-center">
-            <h1 className="font-display text-2xl font-bold">This exam is over</h1>
-            <p className="mt-2 text-sm text-muted">
-              It ended before you started. Ask your teacher.
-            </p>
-          </Card>
-        ) : (
-          <Instructions
-            state={state}
-            onBegin={async () => {
-              void document.documentElement.requestFullscreen?.().catch(() => {});
-              try {
-                await examRoom.begin();
-              } catch (e) {
-                if (!isOut(e)) setMessage(textOf(e));
-              }
-              await refresh();
-            }}
-          />
-        )}
+          {message && <p className="mt-3 text-sm text-warn">{message}</p>}
+          <div className="mt-6 flex gap-3">
+            <Button
+              variant="secondary"
+              className="h-12 flex-1 rounded-xl"
+              onClick={() => setOver(null)}
+            >
+              Go to home
+            </Button>
+            <Button className="h-12 flex-1 rounded-xl" onClick={leave}>
+              Sign out
+            </Button>
+          </div>
+        </Panel>
       </div>
-    </div>
+    );
+  if (over?.at === 'waiting' && (state.phase === 'waiting' || state.phase === 'ready'))
+    return (
+      <WaitingScreen
+        state={state}
+        message={message}
+        onBack={() => setOver(null)}
+        onBegin={async () => {
+          void document.documentElement.requestFullscreen?.().catch(() => {});
+          try {
+            await examRoom.begin();
+          } catch (e) {
+            if (!isOut(e)) setMessage(textOf(e));
+          }
+          await refresh();
+        }}
+      />
+    );
+
+  const start = (test: RoomTest) => setOver({ at: 'rules', test });
+  const openList = async (title: string, load: () => Promise<SavedQuestion[]>) => {
+    try {
+      setOver({ at: 'questions', title, list: await load() });
+      setMessage(null);
+    } catch (e) {
+      failed(e);
+    }
+  };
+  const closeList = () => {
+    setOver(null);
+    void loadHome();
+  };
+  return (
+    <Shell
+      student={state.student}
+      tab={tab}
+      onLeave={leave}
+      onTab={(t) => {
+        setOver(null);
+        setTab(t);
+        setVisit((n) => n + 1);
+        void loadHome();
+      }}
+    >
+      {message && (
+        <p role="alert" className="rounded-lg bg-warn-50 px-4 py-3 text-sm text-warn">
+          {message}
+        </p>
+      )}
+      {!home ? (
+        <Skeleton className="h-96" />
+      ) : over?.at === 'questions' ? (
+        <Solutions title={over.title} questions={over.list} back="Home" onBack={closeList} />
+      ) : over?.at === 'toppers' ? (
+        <Toppers onBack={() => setOver(null)} />
+      ) : tab === 'home' ? (
+        <HomeTab
+          state={state}
+          home={home}
+          onStart={start}
+          onTests={() => setTab('tests')}
+          onChapter={(c) =>
+            void openList(`${c.chapter} (${c.subject})`, () =>
+              examRoom.chapter(c.subject, c.chapter),
+            )
+          }
+          onBookmarks={() => void openList('Bookmarked questions', examRoom.bookmarks)}
+        />
+      ) : tab === 'tests' ? (
+        <TestsTab
+          home={home}
+          onStart={start}
+          onToppers={() => setOver({ at: 'toppers' })}
+          onAnalysis={(id) => {
+            setExamId(id);
+            setTab('analysis');
+          }}
+        />
+      ) : tab === 'analysis' ? (
+        <AnalysisTab
+          key={visit}
+          student={state.student}
+          home={home}
+          examId={examId}
+          onPick={setExamId}
+        />
+      ) : (
+        <>
+          <Title>Profile</Title>
+          <Panel>
+            <dl className="divide-y divide-line">
+              {(
+                [
+                  ['Name', state.student.name],
+                  ['Roll number', state.student.rollNo],
+                  ['Batch', state.student.batchName],
+                  ['Tests taken', home.taken],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4 py-3.5">
+                  <dt className="text-muted">{k}</dt>
+                  <dd className="font-semibold">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </Panel>
+          <Button variant="secondary" className="h-12 rounded-xl px-6" onClick={leave}>
+            Sign out
+          </Button>
+        </>
+      )}
+      {over?.at === 'rules' && (
+        <Rules
+          test={over.test}
+          state={state}
+          needsPin={over.test.id !== state.exam.id}
+          onClose={() => setOver(null)}
+          onContinue={async (pin) => {
+            if (over.test.id === state.exam.id) {
+              setOver({ at: 'waiting' });
+              return null;
+            }
+            try {
+              const s = await examRoom.login(state.student.rollNo, pin, over.test.id);
+              setOver({ at: 'waiting' });
+              if (s.phase === 'writing') await refresh();
+              else setState(s);
+              return null;
+            } catch (e) {
+              return textOf(e);
+            }
+          }}
+        />
+      )}
+    </Shell>
   );
 }
 
 const Center = ({ children }: { children: ReactNode }) => (
-  <div className="grid min-h-full place-items-center bg-canvas p-6 text-muted">{children}</div>
+  <div className="exam-dark grid min-h-full place-items-center p-6 text-muted">{children}</div>
 );
 
 function SignIn({
@@ -189,14 +351,14 @@ function SignIn({
     }
   };
   return (
-    <div className="grid min-h-full place-items-center bg-brand p-4">
+    <div className="exam-dark grid min-h-full place-items-center p-4">
       <form
         onSubmit={submit}
         noValidate
         autoComplete="off"
-        className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 shadow-lg"
+        className="w-full max-w-sm space-y-4 rounded-3xl border border-line bg-white p-8"
       >
-        <img src="/logo.png" alt="Kshirsagar Classes" className="mx-auto h-11" />
+        <Logo className="mx-auto h-12" />
         <h1 className="text-center font-display text-2xl font-bold">Online exam</h1>
         <Field label="Roll number" htmlFor="roll">
           <Input
@@ -223,103 +385,10 @@ function SignIn({
             {error}
           </div>
         )}
-        <Button type="submit" variant="accent" className="w-full" loading={busy}>
+        <Button type="submit" className="h-12 w-full rounded-xl" loading={busy}>
           Sign in
         </Button>
       </form>
     </div>
-  );
-}
-
-function Instructions({ state, onBegin }: { state: ExamRoomState; onBegin: () => Promise<void> }) {
-  const [ok, setOk] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const e = state.exam;
-  const count = e.sections.reduce((a, s) => a + s.mcq + s.numerical, 0);
-  const minus = (n: number) => (n ? `−${n}` : '0');
-  return (
-    <Card className="space-y-5 p-6 text-sm leading-relaxed">
-      <h1 className="font-display text-2xl font-bold">Read these instructions</h1>
-      <div className="flex flex-wrap gap-x-8 gap-y-1 font-semibold">
-        <span>{count} questions</span>
-        <span>{count * e.marksCorrect} marks</span>
-        <span>{e.durationMin} minutes</span>
-      </div>
-      <table className="w-full max-w-md text-left">
-        <thead className="text-xs text-muted">
-          <tr>
-            <th className="py-1">Subject</th>
-            <th>With options</th>
-            <th>Number answer</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {e.sections.map((s) => (
-            <tr key={s.subject}>
-              <td className="py-1.5 font-medium">{s.subject}</td>
-              <td className="num">{s.mcq}</td>
-              <td className="num">{s.numerical}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <ul className="list-disc space-y-1.5 pl-5">
-        <li>
-          Right answer: <b>+{e.marksCorrect}</b>. Wrong answer: <b>{minus(e.marksWrongMcq)}</b> with
-          options, <b>{minus(e.marksWrongNumerical)}</b> for a number answer. Not answered: 0.
-        </li>
-        <li>
-          An answer counts only after you press <b>Save & Next</b> or <b>Save & Mark for Review</b>.
-          If you go to another question without saving, your choice is lost.
-        </li>
-        <li>Number answers are entered with the keys on the screen.</li>
-        <li>You can open any question in any order, and change a saved answer at any time.</li>
-        <li>The clock is at the top right. At zero your paper is handed in by itself.</li>
-        <li>
-          Do not open another window or tab. Your teacher sees it, and after {AWAY_LIMIT_S} seconds
-          away your paper is handed in.
-        </li>
-        <li>If the PC stops, sign in again on any PC. Your saved answers are still there.</li>
-      </ul>
-      <div className="flex flex-wrap gap-x-6 gap-y-3 rounded-xl bg-canvas p-4 text-xs">
-        {STATUSES.map((s, i) => (
-          <span key={s.key} className="flex items-center gap-2">
-            <Bubble status={s.key}>{i + 1}</Bubble> {s.label}
-          </span>
-        ))}
-      </div>
-      <label className="flex items-start gap-3 border-t border-line pt-4 font-medium">
-        <input
-          type="checkbox"
-          className="mt-0.5 size-5 accent-brand"
-          checked={ok}
-          onChange={(x) => setOk(x.target.checked)}
-        />
-        I have read the instructions. I have no phone, calculator or notes with me.
-      </label>
-      {state.phase === 'waiting' ? (
-        <div
-          role="status"
-          className="flex items-center gap-3 rounded-lg bg-warn-50 px-4 py-3 text-warn"
-        >
-          <Clock className="size-5" /> Wait here. The Begin button appears when your teacher starts
-          the exam.
-        </div>
-      ) : (
-        <Button
-          variant="accent"
-          className="h-12 w-full text-base"
-          disabled={!ok}
-          loading={busy}
-          onClick={async () => {
-            setBusy(true);
-            await onBegin();
-            setBusy(false);
-          }}
-        >
-          I am ready to begin
-        </Button>
-      )}
-    </Card>
   );
 }

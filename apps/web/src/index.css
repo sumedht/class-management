@@ -47,3 +47,52 @@ body {
 .num {
   @apply font-mono tabular-nums;
 }
+
+/* The student's exam pages are dark: the same tokens with other values, so every shared
+   component (buttons, cards, dialogs) follows without a second version. */
+.exam-dark {
+  color-scheme: dark;
+  color: var(--color-ink);
+  background: var(--color-canvas);
+
+  --color-brand: #5b52e0;
+  --color-brand-dark: #6f67ee;
+  --color-brand-50: #232247;
+  --color-brand-100: #38357a;
+  --color-brand-200: #8b84f7;
+  --color-accent: #5b52e0;
+  --color-accent-light: #6f67ee;
+  --color-accent-50: #232247;
+
+  --color-ink: #eef0f5;
+  --color-ink-2: #c6cbd6;
+  --color-muted: #9ba4b5;
+  --color-line: #292c35;
+  --color-line-2: #3a3e4a;
+  --color-canvas: #0d1018;
+  --color-subtle: #1d242d;
+
+  --color-ok: #2f9e6b;
+  --color-ok-50: #14291f;
+  --color-ok-dark: #4cc38a;
+  --color-bad: #d8435d;
+  --color-bad-50: #371820;
+  --color-warn: #f0b03f;
+  --color-warn-50: #2c210a;
+}
+.exam-dark .bg-white {
+  background-color: #17181d;
+}
+.exam-dark .bg-ink\/50 {
+  background-color: rgb(0 0 0 / 0.75);
+}
+.exam-dark .text-brand,
+.exam-dark .hover\:text-brand:hover {
+  color: #a7a1ff;
+}
+.exam-dark .text-bad {
+  color: #ff7a90;
+}
+.exam-dark .text-ok {
+  color: #4cc38a;
+}

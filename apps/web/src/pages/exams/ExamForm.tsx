@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
-import { type ExamDetail, JEE_MAIN, TEXT_MAX, examSchema, examUpdateSchema } from '@kc/shared';
+import {
+  type ExamDetail,
+  type ExamKind,
+  JEE_MAIN,
+  TEXT_MAX,
+  examSchema,
+  examUpdateSchema,
+} from '@kc/shared';
 import { ApiError, api } from '../../api/client';
 import { DateInput } from '../../components/DateInput';
 import { Button, Chip, Field, Input, Modal, Segmented } from '../../components/ui';
@@ -25,6 +32,7 @@ export function ExamForm({
 }) {
   const batches = useQuery({ queryKey: ['batches'], queryFn: api.batches.list });
   const [pattern, setPattern] = useState<'jee' | 'custom'>('jee');
+  const [kind, setKind] = useState<ExamKind>(exam?.kind ?? 'full');
   const [name, setName] = useState(exam?.name ?? '');
   const [date, setDate] = useState(exam?.date ?? new Date().toLocaleDateString('en-CA'));
   const [batchIds, setBatchIds] = useState<string[]>(exam?.batchIds ?? []);
@@ -41,18 +49,21 @@ export function ExamForm({
   const choose = (p: 'jee' | 'custom') => {
     setPattern(p);
     if (p === 'jee') {
+      setKind('full');
       setDuration(String(JEE_MAIN.durationMin));
       setCorrect(String(JEE_MAIN.marksCorrect));
       setWrongMcq(String(JEE_MAIN.marksWrongMcq));
       setWrongNum(String(JEE_MAIN.marksWrongNumerical));
       setSections(JEE_MAIN.sections.map(asText));
     } else {
+      setKind('chapter');
       setDuration('60');
       setSections([{ subject: 'Physics', mcq: '20', numerical: '5' }]);
     }
   };
 
   const settings = {
+    kind,
     name,
     date,
     batchIds,
@@ -160,12 +171,27 @@ export function ExamForm({
         </div>
         {isJee ? (
           <div className="col-span-full rounded-xl bg-brand-50 p-4 text-sm text-ink-2">
-            <b className="text-brand">75 questions · 300 marks · 3 hours.</b> Mathematics, Physics
-            and Chemistry, each with 20 four-option questions and 5 number questions. +4 for a right
+            <b className="text-brand">75 questions · 300 marks · 3 hours.</b> Physics, Chemistry and
+            Mathematics, each with 20 four-option questions and 5 number questions. +4 for a right
             answer, −1 for a wrong one.
           </div>
         ) : (
           <>
+            <div className="col-span-full">
+              <Field
+                label="Kind of test"
+                hint="Students see full tests and chapter tests in separate lists. Toppers come from full tests."
+              >
+                <div className="flex gap-2">
+                  <Chip active={kind === 'full'} onClick={() => setKind('full')}>
+                    Full length
+                  </Chip>
+                  <Chip active={kind === 'chapter'} onClick={() => setKind('chapter')}>
+                    Chapter test
+                  </Chip>
+                </div>
+              </Field>
+            </div>
             <Field label="Time in minutes *" htmlFor="ex-dur" error={errors.durationMin}>
               <Input
                 id="ex-dur"

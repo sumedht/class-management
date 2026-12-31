@@ -123,6 +123,7 @@ async function summaries(db: DbOrTx, list: Exam[]): Promise<ExamSummary[]> {
     return {
       id: e.id,
       name: e.name,
+      kind: e.kind,
       date: e.examDate,
       durationMin: e.durationMin,
       status: e.status,

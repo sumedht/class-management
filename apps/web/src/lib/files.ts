@@ -5,13 +5,18 @@
  */
 import type { Alignment, Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces';
 import {
+  BONUS,
+  type ExamRoomState,
   formatINR,
+  formatSeconds,
   type ReportCell,
   type ReportColumn,
   type ReportFormat,
   type ReportTable,
   type Receipt,
+  type RoomResult,
 } from '@kc/shared';
+import { attemptStats, perMinute } from './examStats';
 import { inWords } from './inWords';
 
 const BRAND = '#075095';
@@ -353,4 +358,111 @@ export async function receiptToPdf(r: Receipt): Promise<Blob> {
 
 export async function downloadReceiptPdf(r: Receipt): Promise<SavedFile> {
   return save(await receiptToPdf(r), `receipt-${r.no}.pdf`);
+}
+
+/* ------------------------------------------------------------------ exam analysis PDF */
+
+/** The analysis of one online test, for the student to share with parents or a mentor. */
+export async function downloadExamReport(
+  r: RoomResult,
+  student: ExamRoomState['student'],
+): Promise<SavedFile> {
+  const [pdf, img] = await Promise.all([pdfMake(), logo()]);
+  const st = attemptStats(r);
+  const heading = (text: string): Content => ({
+    text,
+    bold: true,
+    fontSize: 11,
+    color: BRAND,
+    margin: [0, 14, 0, 5],
+  });
+  const table = (head: string[], rows: (string | number)[][], widths: string[]): Content => ({
+    table: {
+      headerRows: 1,
+      widths,
+      body: [
+        head.map((text) => ({ text, bold: true, color: 'white', fillColor: BRAND })),
+        ...rows.map((row) => row.map((v) => String(v))),
+      ],
+    },
+    layout: {
+      hLineWidth: (i) => (i === 0 ? 0 : 0.5),
+      vLineWidth: () => 0,
+      hLineColor: () => LINE,
+    },
+  });
+  const doc: TDocumentDefinitions = {
+    pageSize: 'A4',
+    pageMargins: [32, 32, 32, 40],
+    info: { title: `${r.exam.name}: ${student.name}`, author: INSTITUTE },
+    defaultStyle: { font: 'Roboto', fontSize: 9 },
+    styles: {
+      title: { fontSize: 15, bold: true, color: BRAND },
+      brand: { fontSize: 15, bold: true, color: BRAND },
+    },
+    content: [
+      header(img, 'Mentor report', `${r.exam.name} · ${dayLabel(r.exam.date)}`),
+      { text: student.name, bold: true, fontSize: 13 },
+      { text: `${student.rollNo} · ${student.batchName}`, color: MUTED, margin: [0, 2, 0, 10] },
+      table(
+        ['Score', 'Rank', 'Accuracy', 'Time taken', 'Class average'],
+        [
+          [
+            `${r.marks} / ${r.maxMarks}`,
+            `${r.rank} of ${r.of}`,
+            `${st.accuracy}%`,
+            formatSeconds(st.seconds),
+            r.average,
+          ],
+        ],
+        ['*', '*', '*', '*', '*'],
+      ),
+      { text: st.advice, margin: [0, 8, 0, 0] },
+      heading('Score and time'),
+      table(
+        ['Subject', 'Marks', 'Right', 'Wrong', 'Left', 'Time', 'Marks per minute'],
+        r.subjects.map((s) => [
+          s.subject,
+          `${s.marks} / ${s.maxMarks}`,
+          s.correct,
+          s.wrong,
+          s.skipped,
+          formatSeconds(s.seconds),
+          perMinute(s),
+        ]),
+        ['*', 'auto', 'auto', 'auto', 'auto', 'auto', 'auto'],
+      ),
+      heading('How the test was attempted'),
+      {
+        text: `In time means within ${formatSeconds(st.ideal)}, the average time for one question.`,
+        color: MUTED,
+        margin: [0, 0, 0, 5],
+      },
+      table(['', 'Questions'], st.rows, ['*', 'auto']),
+      heading('Every question'),
+      table(
+        ['No', 'Subject', 'Chapter', 'Answered', 'Right answer', 'Marks', 'Time'],
+        r.questions.map((q) => [
+          q.no,
+          q.subject,
+          q.chapter || '–',
+          q.given ?? '–',
+          q.answer === BONUS ? 'Full marks to all' : q.answer.replaceAll(',', ' or '),
+          q.marks > 0 ? `+${q.marks}` : q.marks,
+          formatSeconds(q.seconds),
+        ]),
+        ['auto', 'auto', '*', 'auto', 'auto', 'auto', 'auto'],
+      ),
+    ],
+    footer: (page, pages) => ({
+      columns: [
+        { text: INSTITUTE, color: MUTED },
+        { text: `Page ${page} of ${pages}`, alignment: 'right', color: MUTED },
+      ],
+      fontSize: 7.5,
+      margin: [32, 12, 32, 0],
+    }),
+  };
+  const safe = `${r.exam.name}-${student.rollNo}`.replace(/[^\w-]+/g, '-');
+  return save(await pdf.createPdf(doc).getBlob(), `mentor-report-${safe}.pdf`);
 }

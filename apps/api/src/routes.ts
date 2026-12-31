@@ -275,7 +275,19 @@ export function registerRoutes(
   app.post('/exam-room/submit', perStudent, (req) =>
     room.save(db, tokenOf(req), req.body as never, true),
   );
-  app.get('/exam-room/result', perStudent, (req) => room.result(db, tokenOf(req)));
+  app.get('/exam-room/home', perStudent, (req) => room.home(db, tokenOf(req)));
+  app.get('/exam-room/result', perStudent, (req) =>
+    room.result(db, tokenOf(req), (req.query as Q).examId),
+  );
+  app.get('/exam-room/questions', perStudent, (req) =>
+    room.questionList(db, tokenOf(req), req.query),
+  );
+  app.put('/exam-room/bookmarks/:questionId', perStudent, (req) =>
+    room.bookmark(db, tokenOf(req), (req.params as P).questionId!, req.body),
+  );
+  app.get('/exam-room/toppers', perStudent, (req) =>
+    room.toppers(db, tokenOf(req), (req.query as Q).month),
+  );
 
   /* ----------------------------------------------------------- office */
   app.get('/enquiries', (req) => office.listEnquiries(db, req.actor, req.query as Q));

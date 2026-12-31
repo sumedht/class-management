@@ -398,6 +398,9 @@ export const exams = pgTable(
   {
     id: id(),
     name: text('name').notNull(),
+    kind: text('kind', { enum: ['full', 'chapter'] })
+      .notNull()
+      .default('full'),
     examDate: day('exam_date').notNull(),
     durationMin: integer('duration_min').notNull(),
     marksCorrect: integer('marks_correct').notNull(),
@@ -512,6 +515,21 @@ export const examAnswers = pgTable(
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.candidateId, t.questionId] })],
+);
+
+/** Questions a student keeps for revision. */
+export const examBookmarks = pgTable(
+  'exam_bookmarks',
+  {
+    studentId: uuid('student_id')
+      .notNull()
+      .references(() => students.id, { onDelete: 'cascade' }),
+    questionId: uuid('question_id')
+      .notNull()
+      .references(() => examQuestions.id, { onDelete: 'cascade' }),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.studentId, t.questionId] })],
 );
 
 /* ------------------------------------------------------------ enquiries, expenses */

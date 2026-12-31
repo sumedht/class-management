@@ -20,7 +20,8 @@ export function Picture({ id, no }: { id: string; no: number }) {
       live = false;
     };
   }, [id, n]);
-  if (url) return <img src={url} alt={`Question ${no}`} className="max-w-full" />;
+  if (url)
+    return <img src={url} alt={`Question ${no}`} className="max-w-full rounded-lg bg-[#fff] p-2" />;
   if (failed)
     return (
       <div className="rounded-lg bg-warn-50 p-4 text-sm text-warn">

@@ -2,7 +2,13 @@
  * Marking an exam. Scores are worked out from the saved answers every time they are shown, so
  * correcting the answer key corrects every result at once.
  */
-import { BONUS, type QuestionType, type SubjectScore, type Verdict } from '@kc/shared';
+import {
+  BONUS,
+  type ExamGain,
+  type QuestionType,
+  type SubjectScore,
+  type Verdict,
+} from '@kc/shared';
 
 export interface MarkingScheme {
   marksCorrect: number;
@@ -87,4 +93,43 @@ export function withRanks<T extends Ranked>(rows: T[]): (T & { rank: number })[]
     if (!i || better(sorted[i - 1]!, r) !== 0) rank = i + 1;
     return { ...r, rank };
   });
+}
+
+/** One finished test of one student, for the advice below. */
+export interface SatTest {
+  durationMin: number;
+  answers: { value: string | null; verdict: Verdict; marks: number; seconds: number }[];
+}
+/**
+ * What costs this student the most in an average test: questions left empty while there was time,
+ * or wrong answers. Empty questions are valued at the student's own marks per answer so far.
+ */
+export function gainOf(tests: SatTest[]): ExamGain | null {
+  const all = tests.flatMap((t) => t.answers);
+  if (!all.length) return null;
+  const tried = all.filter((a) => a.value !== null);
+  const wrong = tried.filter((a) => a.verdict === 'wrong');
+  const sum = (list: { marks: number; seconds: number }[], k: 'marks' | 'seconds') =>
+    list.reduce((n, a) => n + a[k], 0);
+  const blank = (all.length - tried.length) / tests.length;
+  const spare =
+    tests.reduce((n, t) => n + Math.max(0, t.durationMin * 60 - sum(t.answers, 'seconds')), 0) /
+    tests.length;
+  const perAnswer = tried.length ? Math.max(1, sum(tried, 'seconds') / tried.length) : 0;
+  const more = perAnswer ? Math.min(blank, spare / perAnswer) : 0;
+  const gain = tried.length ? Math.max(0, more * (sum(tried, 'marks') / tried.length)) : 0;
+  const loss = -sum(wrong, 'marks') / tests.length;
+  const base = {
+    spareMinutes: Math.round(spare / 60),
+    answeredPercent: Math.round((tried.length / all.length) * 100),
+  };
+  if (wrong.length && loss > gain)
+    return {
+      kind: 'wrong',
+      questions: Math.max(1, Math.round(wrong.length / tests.length)),
+      marks: Math.round(loss),
+      ...base,
+    };
+  const questions = Math.round(blank);
+  return questions ? { kind: 'blank', questions, marks: Math.round(gain), ...base } : null;
 }

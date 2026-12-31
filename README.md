@@ -160,9 +160,13 @@ server only, and sends a test email.
 1. **Make the paper** in Online Exams: the JEE Main pattern (75 questions) or your own. Add question pictures
    (many at once, or paste a screenshot) or typed text, then paste the answer key.
 2. **Print the PIN slips.** Each student gets a 6-digit PIN that works for that exam only.
-3. **Students open `/exam`** on the lab PCs and sign in with roll number and PIN. They wait there until staff press
-   Start exam. Each student's time runs from their own start.
+3. **Students open `/exam`** on the lab PCs and sign in with roll number and PIN. They press Start, read the do's and
+   don'ts, and wait there until staff press Start exam. Each student's time runs from their own start.
 4. **End exam**, check the results, then show them to students. Keep the exam running until every group has written it.
+
+Students have four pages: Home (next test, where they can gain the most, chapter strengths after 3 results, bookmarks),
+Tests (full length and chapter tests, monthly toppers), Analysis (score, question palette, solutions, PDF report) and
+Profile. An older slip opens these pages too, but a test is written only with the PIN of its own slip.
 
 How it works:
 

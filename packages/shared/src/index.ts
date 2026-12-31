@@ -914,7 +914,10 @@ export const examSectionSchema = z
     message: 'Add at least one question',
   });
 
+/** Full length mock test, or a test on one or a few chapters. Students see them in separate lists. */
+export type ExamKind = 'full' | 'chapter';
 const examSettings = z.object({
+  kind: z.enum(['full', 'chapter']).default('full'),
   name: requiredText('Exam name', TEXT_MAX.test),
   date: isoDate,
   durationMin: smallInt('Time', 5, 360),
@@ -947,9 +950,9 @@ export const JEE_MAIN = {
   marksWrongMcq: 1,
   marksWrongNumerical: 1,
   sections: [
-    { subject: 'Mathematics', mcq: 20, numerical: 5 },
     { subject: 'Physics', mcq: 20, numerical: 5 },
     { subject: 'Chemistry', mcq: 20, numerical: 5 },
+    { subject: 'Mathematics', mcq: 20, numerical: 5 },
   ],
 };
 
@@ -1032,6 +1035,7 @@ export type ExamStatus = 'draft' | 'live' | 'ended';
 
 export interface ExamSummary {
   id: string;
+  kind: ExamKind;
   name: string;
   date: string;
   durationMin: number;
@@ -1129,8 +1133,10 @@ export interface ExamResults {
 /* What the student's exam screen gets. Answers appear only after results are released. */
 
 export interface ExamRoomState {
-  student: { name: string; rollNo: string };
+  student: { name: string; rollNo: string; batchName: string };
   exam: {
+    id: string;
+    kind: ExamKind;
     name: string;
     durationMin: number;
     marksCorrect: number;
@@ -1194,6 +1200,12 @@ export interface ReviewQuestion extends RoomQuestion {
   verdict: Verdict;
   marks: number;
   seconds: number;
+  /** Kept by the student for revision. */
+  bookmarked: boolean;
+}
+/** A question of any finished test, for the chapter and bookmark lists. */
+export interface SavedQuestion extends ReviewQuestion {
+  examName: string;
 }
 
 /** One chapter, over every finished exam of the student whose results are out. */
@@ -1215,9 +1227,8 @@ export const strengthOf = (c: ChapterStrength) =>
         : 'Weak';
 
 export interface RoomResult {
+  exam: { id: string; name: string; kind: ExamKind; date: string; durationMin: number };
   leaders: { rank: number; name: string; marks: number }[];
-  chapters: ChapterStrength[];
-  tests: number;
   marks: number;
   maxMarks: number;
   rank: number;
@@ -1228,6 +1239,56 @@ export interface RoomResult {
   skipped: number;
   subjects: SubjectScore[];
   questions: ReviewQuestion[];
+}
+
+/** One test in the student's list. Marks only when they finished it and results are out. */
+export interface RoomTest {
+  id: string;
+  name: string;
+  kind: ExamKind;
+  date: string;
+  durationMin: number;
+  questionCount: number;
+  phase: CandidatePhase;
+  resultsReleased: boolean;
+  marks: number | null;
+  maxMarks: number;
+}
+/** Where the student can gain the most, per test: by answering more, or by fewer wrong answers. */
+export interface ExamGain {
+  kind: 'blank' | 'wrong';
+  /** Questions left empty, or answered wrong, in an average test. */
+  questions: number;
+  spareMinutes: number;
+  /** Marks this can bring at the student's own accuracy. 0 when there is nothing to go by. */
+  marks: number;
+  answeredPercent: number;
+}
+/** The student's home: everything over all their tests. */
+export interface RoomHome {
+  /** Newest first. */
+  tests: RoomTest[];
+  taken: number;
+  accuracy: number;
+  gain: ExamGain | null;
+  chapters: ChapterStrength[];
+  bookmarks: number;
+  /** The latest month (2026-12) with a full length result, for the toppers list. */
+  topperMonth: string | null;
+}
+export interface RoomToppers {
+  month: string;
+  /** Newest first. */
+  months: string[];
+  rows: {
+    rank: number;
+    name: string;
+    examName: string;
+    marks: number;
+    maxMarks: number;
+    accuracy: number;
+    me: boolean;
+  }[];
 }
 
 /** 3725 → "1 h 02 m", 95 → "1 m 35 s" */

@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { JEE_MAIN, parseAnswerKey, parseKeyText } from '@kc/shared';
 import { schema } from '../src/db/client';
 import { today } from '../src/lib/dates';
-import { scoreOf, verdictOf, withRanks } from '../src/lib/examScore';
+import { gainOf, scoreOf, verdictOf, withRanks } from '../src/lib/examScore';
 import { client, newBatch, newStudent, signIn, useApp, type Client } from './helpers';
 
 const PNG =
@@ -123,6 +123,33 @@ describe('marking', () => {
       [4, 7, 50],
     ]);
   });
+  it('says where the most marks are lost', () => {
+    const a = (value: string | null, marks: number, seconds = 60) => ({
+      value,
+      marks,
+      seconds,
+      verdict:
+        value === null
+          ? ('skipped' as const)
+          : marks > 0
+            ? ('correct' as const)
+            : ('wrong' as const),
+    });
+    expect(gainOf([])).toBeNull();
+    // 2 empty, 7 minutes left at a minute each: both could be answered, 4 marks each.
+    expect(
+      gainOf([{ durationMin: 10, answers: [a('A', 4, 180), a(null, 0, 0), a(null, 0, 0)] }]),
+    ).toEqual({ kind: 'blank', questions: 2, spareMinutes: 7, marks: 8, answeredPercent: 33 });
+    expect(
+      gainOf([{ durationMin: 2, answers: [a('A', 4), a('B', -1), a('C', -1)] }]),
+    ).toMatchObject({
+      kind: 'wrong',
+      questions: 2,
+      marks: 2,
+    });
+    expect(gainOf([{ durationMin: 2, answers: [a(null, 0, 0)] }])).toMatchObject({ marks: 0 });
+    expect(gainOf([{ durationMin: 2, answers: [a('A', 4)] }])).toBeNull();
+  });
   it('reads answer keys and never guesses', () => {
     expect(parseAnswerKey('mcq', ' (b) ')).toBe('B');
     expect(parseAnswerKey('mcq', '3')).toBe('C');
@@ -151,10 +178,14 @@ describe('making a paper', () => {
     const b = await newBatch(owner);
     const r = await owner.post('/exams', settings([b.id], JEE_MAIN));
     expect(r.body.questions).toHaveLength(75);
-    expect(r.body.questions[74]).toMatchObject({ no: 75, subject: 'Chemistry', type: 'numerical' });
+    expect(r.body.questions[74]).toMatchObject({
+      no: 75,
+      subject: 'Mathematics',
+      type: 'numerical',
+    });
     expect(r.body.questions[20]).toMatchObject({
       no: 21,
-      subject: 'Mathematics',
+      subject: 'Physics',
       type: 'numerical',
     });
   });
@@ -278,7 +309,8 @@ describe('sitting the exam', () => {
     const mine = (await pc2.get('/exam-room/result')).body;
     expect(mine).toMatchObject({ marks: 7, rank: 1, of: 1, maxMarks: 16 });
     expect(mine.leaders).toEqual([{ rank: 1, name: `${x.s1.name}`, marks: 7 }]);
-    expect(mine.chapters).toEqual([
+    const home = (await pc2.get('/exam-room/home')).body;
+    expect(home.chapters).toEqual([
       { subject: 'Physics', chapter: 'Waves', correct: 1, attempted: 2, asked: 2 },
     ]);
     expect(mine.questions[1]).toMatchObject({ answer: 'A,C', given: 'B', marks: -1 });
@@ -381,5 +413,114 @@ describe('sitting the exam', () => {
     await owner.post(`/exams/${x.id}/end`);
     expect((await owner.del(`/exams/${x.id}`)).status).toBe(200);
     expect((await owner.get(`/exams/${x.id}`)).status).toBe(404);
+  });
+
+  it('home, bookmarks and toppers cover every finished test, and nothing before release', async () => {
+    const x = await readyExam();
+    const second = async (over: Record<string, unknown> = {}) => {
+      const made = (await owner.post('/exams', settings([x.batch.id], over))).body;
+      for (const [i, q] of made.questions.entries())
+        await owner.put(`/exams/${made.id}/questions/${q.id}`, {
+          text: 'Second',
+          options: q.type === 'mcq' ? ['w', 'x', 'y', 'z'] : [],
+          answer: KEY[i % 4],
+          solution: '',
+          chapter: 'waves',
+        });
+      const cands = (await owner.get(`/exams/${made.id}/candidates`)).body as {
+        rollNo: string;
+        pin: string;
+      }[];
+      const pin = (roll: string) => cands.find((c) => c.rollNo === roll)!.pin;
+      return { id: made.id as string, pin1: pin(x.s1.rollNo), pin2: pin(x.s2.rollNo) };
+    };
+    const y = await second({ name: 'Mock 2' });
+    const write = async (exam: string, roll: string, pin: string, values: (string | null)[]) => {
+      const s = await enter(roll, pin);
+      await s.post('/exam-room/begin');
+      const qs = (await s.get('/exam-room/paper')).body.questions;
+      const answers = values.map((v, i) => ans(qs[i].id, v, 60));
+      expect((await s.post('/exam-room/submit', { answers, away: 0 })).status).toBe(200);
+      return { s, qs, exam };
+    };
+    await owner.post(`/exams/${x.id}/start`);
+    const one = await write(x.id, x.s1.rollNo, x.c1.pin, ['B', 'B', null, null]);
+    const two = await write(x.id, x.s2.rollNo, x.c2.pin, ['B', 'A', '2.5', null]);
+
+    // Finished, not released: no marks, no answers, no bookmarks. The unstarted test is hidden.
+    let home = (await one.s.get('/exam-room/home')).body;
+    expect(home).toMatchObject({ taken: 1, accuracy: 0, gain: null, topperMonth: null });
+    expect(home.tests).toMatchObject([{ id: x.id, phase: 'submitted', marks: null, maxMarks: 16 }]);
+    const keep = `/exam-room/bookmarks/${one.qs[1].id}`;
+    expect((await one.s.put(keep, { on: true })).status).toBe(404);
+    expect((await one.s.get(`/exam-room/questions?subject=Physics&chapter=Waves`)).body).toEqual(
+      [],
+    );
+
+    await owner.post(`/exams/${x.id}/end`);
+    await owner.post(`/exams/${x.id}/release`, { released: true });
+    await owner.post(`/exams/${y.id}/start`);
+    home = (await one.s.get('/exam-room/home')).body;
+    expect(home.tests).toHaveLength(2);
+    expect(home).toMatchObject({ accuracy: 50, topperMonth: today().slice(0, 7) });
+    expect(home.gain).toMatchObject({ kind: 'blank', questions: 2 });
+
+    expect((await one.s.put(keep, { on: true })).body).toEqual({ on: true });
+    expect((await one.s.get('/exam-room/questions?bookmarks=1')).body).toMatchObject([
+      { id: one.qs[1].id, bookmarked: true, answer: 'A,C' },
+    ]);
+    expect((await two.s.get('/exam-room/questions?bookmarks=1')).body).toEqual([]);
+
+    // The old slip looks back, but does not open the new paper.
+    expect((await one.s.get(`/exam-room/result?examId=${y.id}`)).status).toBe(403);
+    expect((await one.s.get('/exam-room/result?examId=nope')).status).toBe(404);
+    const other = await readyExam();
+    expect((await one.s.get(`/exam-room/result?examId=${other.id}`)).status).toBe(404);
+    const login = (pin: string) =>
+      client(ctx.app).post('/exam-room/login', { rollNo: x.s1.rollNo, pin, examId: y.id });
+    expect((await login(x.c1.pin)).body.error.message).toContain('another test');
+    expect((await login(y.pin1)).body.exam).toMatchObject({ id: y.id, name: 'Mock 2' });
+
+    const top = (await two.s.get('/exam-room/toppers')).body;
+    expect(top.rows).toMatchObject([
+      { rank: 1, name: x.s2.name, marks: 12, maxMarks: 16, accuracy: 100, me: true },
+      { rank: 2, name: x.s1.name, marks: 3, me: false },
+    ]);
+
+    // A better second test replaces the first one in the list, once per student.
+    await write(y.id, x.s1.rollNo, y.pin1, ['B', 'A', '2.5', 'D']);
+    await owner.post(`/exams/${y.id}/end`);
+    await owner.post(`/exams/${y.id}/release`, { released: true });
+    const next = (await two.s.get('/exam-room/toppers')).body.rows;
+    expect(next).toMatchObject([
+      { rank: 1, name: x.s1.name, marks: 16, examName: 'Mock 2' },
+      { rank: 2, name: x.s2.name, marks: 12 },
+    ]);
+    const s1 = await enter(x.s1.rollNo, y.pin1);
+    expect((await s1.get(`/exam-room/result?examId=${x.id}`)).body.marks).toBe(3);
+    // Chapter names are matched without looking at capitals.
+    const waves = (await s1.get('/exam-room/questions?subject=physics&chapter=WAVES')).body;
+    expect(waves).toHaveLength(5); // 2 of the first paper, 3 of the second
+
+    // Hiding results again closes everything that shows answers.
+    await owner.post(`/exams/${x.id}/release`, { released: false });
+    expect((await s1.get('/exam-room/questions?bookmarks=1')).body).toEqual([]);
+    expect((await s1.get(`/exam-room/result?examId=${x.id}`)).status).toBe(403);
+  });
+
+  it('chapter tests stay out of the toppers', async () => {
+    const x = await readyExam({ kind: 'chapter' });
+    await owner.post(`/exams/${x.id}/start`);
+    const s = await enter(x.s1.rollNo, x.c1.pin);
+    await s.post('/exam-room/begin');
+    await s.post('/exam-room/submit', { answers: [], away: 0 });
+    await owner.post(`/exams/${x.id}/end`);
+    await owner.post(`/exams/${x.id}/release`, { released: true });
+    expect((await s.get('/exam-room/home')).body).toMatchObject({
+      tests: [{ kind: 'chapter', marks: 0 }],
+      topperMonth: null,
+      taken: 1,
+    });
+    expect((await s.get('/exam-room/toppers')).body).toEqual({ month: '', months: [], rows: [] });
   });
 });
