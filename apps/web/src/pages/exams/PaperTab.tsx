@@ -1,6 +1,6 @@
 import { type ClipboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ClipboardList, ImagePlus, Images, Trash2 } from 'lucide-react';
+import { ClipboardList, FileUp, ImagePlus, Images, Trash2 } from 'lucide-react';
 import {
   BONUS,
   type ExamDetail,
@@ -13,6 +13,7 @@ import {
 import { API_BASE, ApiError, api } from '../../api/client';
 import { Button, Card, Field, Input, Modal, cx, useToast } from '../../components/ui';
 import { prepareImage } from '../../lib/examImage';
+import { LoadPaperModal } from './LoadPaperModal';
 
 const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong. Please try again.';
@@ -43,6 +44,8 @@ export function PaperTab({ exam }: { exam: ExamDetail }) {
   const [no, setNo] = useState(() => exam.questions.find(questionProblem)?.no ?? 1);
   const [adding, setAdding] = useState(false);
   const [keying, setKeying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loads, setLoads] = useState(0);
   const draft = exam.status === 'draft';
   const q = exam.questions.find((x) => x.no === no) ?? exam.questions[0]!;
   const subjects = useMemo(() => {
@@ -56,14 +59,24 @@ export function PaperTab({ exam }: { exam: ExamDetail }) {
       <Card className="p-4">
         <div className="space-y-2">
           {draft && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={() => setAdding(true)}
-            >
-              <Images className="size-4" /> Add many pictures
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => setLoading(true)}
+              >
+                <FileUp className="size-4" /> Load paper file
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => setAdding(true)}
+              >
+                <Images className="size-4" /> Add many pictures
+              </Button>
+            </>
           )}
           <Button variant="secondary" size="sm" className="w-full" onClick={() => setKeying(true)}>
             <ClipboardList className="size-4" /> Paste answer key
@@ -109,12 +122,20 @@ export function PaperTab({ exam }: { exam: ExamDetail }) {
         </p>
       </Card>
       <QuestionEditor
-        key={q.id}
+        // A loaded paper changes the open question, so the editor starts again from it.
+        key={`${q.id}-${loads}`}
         exam={exam}
         q={q}
         onNext={() => setNo(Math.min(q.no + 1, exam.questions.length))}
       />
       {adding && <PicturesModal exam={exam} onClose={() => setAdding(false)} />}
+      {loading && (
+        <LoadPaperModal
+          exam={exam}
+          onClose={() => setLoading(false)}
+          onLoaded={() => setLoads((n) => n + 1)}
+        />
+      )}
       {keying && <KeyModal exam={exam} onClose={() => setKeying(false)} onSaved={setExam} />}
     </div>
   );
