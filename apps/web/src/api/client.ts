@@ -17,6 +17,14 @@ import type {
   DashboardData,
   DueItem,
   Enquiry,
+  ExamCandidate,
+  ExamDetail,
+  ExamInput,
+  ExamQuestion,
+  ExamQuestionInput,
+  ExamResults,
+  ExamSummary,
+  ExamUpdateInput,
   EnquiryInput,
   EnquiryUpdateInput,
   Expense,
@@ -67,7 +75,7 @@ export const API_BASE = '/api/v1';
 
 type Query = Record<string, string | undefined>;
 
-async function http<T>(
+export async function http<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   opts: { body?: unknown; query?: Query; headers?: Record<string, string> } = {},
@@ -251,6 +259,32 @@ const realApi = {
     /** `marks`: null = absent. `cleared`: students whose saved mark is removed. */
     saveMarks: (id: string, marks: Record<string, number | null>, cleared: string[] = []) =>
       put<Test>(`/tests/${enc(id)}/scores`, { marks, cleared }),
+  },
+
+  exams: {
+    list: (page?: string) => get<Paged<ExamSummary>>('/exams', { page }),
+    get: (id: string) => get<ExamDetail>(`/exams/${enc(id)}`),
+    create: (input: ExamInput) => post<ExamDetail>('/exams', input),
+    update: (id: string, input: ExamUpdateInput) => patch<ExamDetail>(`/exams/${enc(id)}`, input),
+    remove: (id: string) => del<{ ok: boolean }>(`/exams/${enc(id)}`),
+    saveQuestion: (id: string, qid: string, input: ExamQuestionInput) =>
+      put<ExamQuestion>(`/exams/${enc(id)}/questions/${enc(qid)}`, input),
+    /** `data`: the picture file in base64, or null to remove it. */
+    setImage: (id: string, qid: string, data: string | null) =>
+      put<ExamQuestion>(`/exams/${enc(id)}/questions/${enc(qid)}/image`, { data }),
+    saveKey: (id: string, answers: { no: number; answer: string }[]) =>
+      put<ExamDetail>(`/exams/${enc(id)}/answer-key`, { answers }),
+    candidates: (id: string) => get<ExamCandidate[]>(`/exams/${enc(id)}/candidates`),
+    resetPin: (id: string, candidateId: string) =>
+      post<{ pin: string }>(`/exams/${enc(id)}/candidates/${enc(candidateId)}/reset-pin`),
+    start: (id: string) => post<ExamDetail>(`/exams/${enc(id)}/start`),
+    end: (id: string) => post<ExamDetail>(`/exams/${enc(id)}/end`),
+    /** Extra minutes for one student (also reopens their paper), or for everyone writing. */
+    addTime: (id: string, minutes: number, candidateId?: string) =>
+      post<{ changed: number }>(`/exams/${enc(id)}/time`, { minutes, candidateId }),
+    release: (id: string, released: boolean) =>
+      post<ExamDetail>(`/exams/${enc(id)}/release`, { released }),
+    results: (id: string) => get<ExamResults>(`/exams/${enc(id)}/results`),
   },
 
   enquiries: {

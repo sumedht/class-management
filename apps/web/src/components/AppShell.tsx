@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   LogOut,
   MessageCircle,
+  MonitorCheck,
   ReceiptText,
   Search,
   ShieldCheck,
@@ -51,6 +52,7 @@ const OWNER_NAV: { section: string; items: NavItem[] }[] = [
     section: 'Academics',
     items: [
       { to: '/tests', label: 'Tests & Results', icon: <BookOpen className={I} /> },
+      { to: '/exams', label: 'Online Exams', icon: <MonitorCheck className={I} /> },
       { to: '/enquiries', label: 'Enquiries', icon: <UserPlus className={I} /> },
     ],
   },
@@ -71,6 +73,7 @@ const TEACHER_NAV: { section: string; items: NavItem[] }[] = [
       { to: '/batches', label: 'Batch Directory', icon: <Users className={I} /> },
       { to: '/attendance', label: 'Attendance', icon: <CalendarCheck className={I} /> },
       { to: '/tests', label: 'Tests & Results', icon: <BookOpen className={I} /> },
+      { to: '/exams', label: 'Online Exams', icon: <MonitorCheck className={I} /> },
     ],
   },
 ];
