@@ -147,11 +147,38 @@ server only, and sends a test email.
 | `/fees`, `/fees/:id`         | Dues queues, ledger, record payment (06a, 06b)          | owner          |
 | `/receipts`, `/receipts/:no` | Numbered receipt, print, share, void (07)               | owner          |
 | `/tests`, `/tests/:id`       | Tests list, create, marks entry (08)                    | owner, teacher |
+| `/exams`, `/exams/:id`       | Online exams: paper, PINs, live view, results           | owner, teacher |
+| `/exam`                      | Student exam screen for the lab                         | students (PIN) |
 | `/enquiries`                 | Enquiry pipeline, add, convert (09)                     | owner          |
 | `/staff`                     | Staff access, reset PIN, revoke (10a)                   | owner          |
 | `/finance`                   | Salary & expenses (10b)                                 | owner          |
 | `/reports`                   | Export center (10c)                                     | owner          |
 | `/parent`                    | Parent portal, read-only (11)                           | parent         |
+
+## Online exams
+
+1. **Make the paper** in Online Exams: the JEE Main pattern (75 questions) or your own. Add question pictures
+   (many at once, or paste a screenshot) or typed text, then paste the answer key.
+2. **Print the PIN slips.** Each student gets a 6-digit PIN that works for that exam only.
+3. **Students open `/exam`** on the lab PCs and sign in with roll number and PIN. They press Start, read the do's and
+   don'ts, and wait there until staff press Start exam. Each student's time runs from their own start.
+4. **End exam**, check the results, then show them to students. Keep the exam running until every group has written it.
+
+Students have four pages: Home (next test, where they can gain the most, chapter strengths after 3 results, bookmarks),
+Tests (full length and chapter tests, monthly toppers), Analysis (score, question palette, solutions, PDF report) and
+Profile. An older slip opens these pages too, but a test is written only with the PIN of its own slip.
+
+How it works:
+
+- The clock and the marking are on the server. Scores are worked out from the saved answers each time, so a
+  corrected answer key corrects every result.
+- Answers never reach the student's browser before results are released.
+- Each saved answer is sent at once. Without internet, answers wait in the browser and are sent later.
+- A new sign-in takes over from the old one, so a student can move to another PC and continue.
+- Leaving the exam window is counted for staff; more than 60 seconds in another tab hands the paper in. Staff can
+  reopen a paper or add time.
+- Rate limits are per student, because a whole lab shares one internet address.
+- Pictures are stored in the database (shrunk in the browser first), so the nightly backup includes them.
 
 ## Error handling in the UI
 

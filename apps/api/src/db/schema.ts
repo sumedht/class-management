@@ -10,6 +10,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   date,
   index,
   inet,
@@ -386,6 +387,149 @@ export const testScores = pgTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [primaryKey({ columns: [t.testId, t.studentId] })],
+);
+
+/* ------------------------------------------------------------ online exams */
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+export const exams = pgTable(
+  'exams',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    kind: text('kind', { enum: ['full', 'chapter'] })
+      .notNull()
+      .default('full'),
+    examDate: day('exam_date').notNull(),
+    durationMin: integer('duration_min').notNull(),
+    marksCorrect: integer('marks_correct').notNull(),
+    /** Taken away for a wrong answer, stored as a positive number. */
+    marksWrongMcq: integer('marks_wrong_mcq').notNull(),
+    marksWrongNumerical: integer('marks_wrong_numerical').notNull(),
+    status: text('status', { enum: ['draft', 'live', 'ended'] })
+      .notNull()
+      .default('draft'),
+    endedAt: ts('ended_at'),
+    resultsReleasedAt: ts('results_released_at'),
+    createdBy: uuid('created_by').references(() => staffUsers.id),
+    ...timestamps,
+    deletedAt: ts('deleted_at'),
+  },
+  (t) => [
+    index('exams_date').on(t.examDate),
+    check('exams_duration_pos', sql`${t.durationMin} > 0`),
+  ],
+);
+
+export const examBatches = pgTable(
+  'exam_batches',
+  {
+    examId: uuid('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => batches.id),
+  },
+  (t) => [primaryKey({ columns: [t.examId, t.batchId] })],
+);
+
+export const examQuestions = pgTable(
+  'exam_questions',
+  {
+    id: id(),
+    examId: uuid('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    /** 1, 2, 3 ... through the whole paper. */
+    no: integer('no').notNull(),
+    subject: text('subject').notNull(),
+    type: text('type', { enum: ['mcq', 'numerical'] }).notNull(),
+    /** Optional, for Chapter Strengths. */
+    chapter: text('chapter').notNull().default(''),
+    text: text('text').notNull().default(''),
+    options: jsonb('options').$type<string[]>().notNull().default([]),
+    /** See parseAnswerKey in packages/shared. Empty until the key is entered. */
+    answer: text('answer').notNull().default(''),
+    solution: text('solution').notNull().default(''),
+  },
+  (t) => [unique('exam_questions_no_uq').on(t.examId, t.no)],
+);
+
+/** Question pictures. Kept in the database so the nightly backup includes them. */
+export const examImages = pgTable('exam_images', {
+  id: id(),
+  questionId: uuid('question_id')
+    .notNull()
+    .unique()
+    .references(() => examQuestions.id, { onDelete: 'cascade' }),
+  mime: text('mime').notNull(),
+  data: bytea('data').notNull(),
+});
+
+/** One student in one exam: their PIN, their sign-in, and their clock. */
+export const examCandidates = pgTable(
+  'exam_candidates',
+  {
+    id: id(),
+    examId: uuid('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id')
+      .notNull()
+      .references(() => students.id),
+    /** Works for this exam only. Readable, because staff print it on the student's slip. */
+    pin: text('pin').notNull(),
+    failedLogins: integer('failed_logins').notNull().default(0),
+    lockedUntil: ts('locked_until'),
+    /** sha256 of the sign-in token. A new sign-in replaces it, so only one PC works at a time. */
+    tokenHash: text('token_hash').unique(),
+    tokenExpiresAt: ts('token_expires_at'),
+    startedAt: ts('started_at'),
+    submittedAt: ts('submitted_at'),
+    extraMinutes: integer('extra_minutes').notNull().default(0),
+    awayCount: integer('away_count').notNull().default(0),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('exam_candidates_student_uq').on(t.examId, t.studentId),
+    // The PIN alone tells which of the student's exams they are signing in to.
+    unique('exam_candidates_pin_uq').on(t.studentId, t.pin),
+  ],
+);
+
+/** A row exists once the student has opened the question. */
+export const examAnswers = pgTable(
+  'exam_answers',
+  {
+    candidateId: uuid('candidate_id')
+      .notNull()
+      .references(() => examCandidates.id, { onDelete: 'cascade' }),
+    questionId: uuid('question_id')
+      .notNull()
+      .references(() => examQuestions.id, { onDelete: 'cascade' }),
+    value: text('value'),
+    marked: boolean('marked').notNull().default(false),
+    seconds: integer('seconds').notNull().default(0),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.candidateId, t.questionId] })],
+);
+
+/** Questions a student keeps for revision. */
+export const examBookmarks = pgTable(
+  'exam_bookmarks',
+  {
+    studentId: uuid('student_id')
+      .notNull()
+      .references(() => students.id, { onDelete: 'cascade' }),
+    questionId: uuid('question_id')
+      .notNull()
+      .references(() => examQuestions.id, { onDelete: 'cascade' }),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.studentId, t.questionId] })],
 );
 
 /* ------------------------------------------------------------ enquiries, expenses */

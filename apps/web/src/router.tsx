@@ -27,6 +27,9 @@ import { LedgerPage } from './pages/fees/LedgerPage';
 import { ReceiptsPage } from './pages/fees/ReceiptsPage';
 import { TestsPage } from './pages/tests/TestsPage';
 import { MarksEntryPage } from './pages/tests/MarksEntryPage';
+import { ExamsPage } from './pages/exams/ExamsPage';
+import { ExamPage } from './pages/exams/ExamPage';
+import { ExamRoomPage } from './pages/exam-room/ExamRoomPage';
 import { EnquiriesPage } from './pages/EnquiriesPage';
 import { StaffPage } from './pages/StaffPage';
 import { FinancePage } from './pages/FinancePage';
@@ -67,6 +70,13 @@ const resetRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reset-password',
   component: ResetPasswordPage,
+});
+
+/** Students in the lab. Has its own sign-in (roll number + PIN), apart from staff sessions. */
+const examRoomRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/exam',
+  component: ExamRoomPage,
 });
 
 const parentRoute = createRoute({
@@ -205,6 +215,19 @@ const testsRoute = createRoute({
   path: '/tests',
   component: TestsPage,
 });
+const examsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/exams',
+  component: ExamsPage,
+});
+const examRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/exams/$examId',
+  validateSearch: (s: Record<string, unknown>): { tab?: 'students' | 'results' } => ({
+    tab: s.tab === 'students' || s.tab === 'results' ? s.tab : undefined,
+  }),
+  component: ExamPage,
+});
 const enquiriesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/enquiries',
@@ -230,6 +253,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   forgotRoute,
   resetRoute,
+  examRoomRoute,
   parentRoute,
   appRoute.addChildren([
     dashboardRoute,
@@ -247,6 +271,8 @@ const routeTree = rootRoute.addChildren([
     receiptRoute,
     testsRoute,
     testRoute,
+    examsRoute,
+    examRoute,
     enquiriesRoute,
     staffRoute,
     financeRoute,

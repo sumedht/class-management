@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Download, Eye, EyeOff, X } from 'lucide-react';
 import { TEXT_MAX, indianMobile, type LoginInput, loginSchema } from '@kc/shared';
 import { ApiError, DEMO_MODE, api } from '../api/client';
@@ -182,6 +182,12 @@ export function LoginPage() {
             Parents: use the Student ID & PIN from the office
           </p>
         </form>
+        <Link
+          to="/exam"
+          className="mt-4 block rounded-2xl border border-line bg-white p-4 text-center text-sm font-semibold text-brand hover:bg-brand-50"
+        >
+          Student? Open the online exam
+        </Link>
         {(import.meta.env.DEV || DEMO_MODE) && (
           <p className="mt-4 rounded-lg border border-dashed border-line-2 p-3 text-xs text-muted">
             Demo sign-in ({as}): <span className="num">{DEMO_LOGINS[as].username}</span> /{' '}

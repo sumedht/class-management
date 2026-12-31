@@ -16,6 +16,14 @@
 import {
   type AttendanceMark,
   type Batch,
+  type ExamCandidate,
+  type ExamDetail,
+  type ExamInput,
+  type ExamQuestion,
+  type ExamQuestionInput,
+  type ExamResults,
+  type ExamSummary,
+  type ExamUpdateInput,
   type BatchDetail,
   type BatchInput,
   type BatchPage,
@@ -283,6 +291,11 @@ async function login(input: LoginInput, as: 'owner' | 'teacher' | 'parent'): Pro
 }
 
 /* --------------------------------------------------------------- api */
+
+const noExams = (): Promise<never> =>
+  mock(() => {
+    throw new ApiError(503, 'This is the demo. Online exams work on the real site.');
+  });
 
 export const demoApi = {
   auth: {
@@ -848,6 +861,28 @@ export const demoApi = {
           if (cleared.includes(row.studentId)) Object.assign(row, { marks: null, absent: false });
         return structuredClone(t);
       }),
+  },
+
+  /** Exams need the real server (PINs, the clock, pictures), so the demo only shows the empty list. */
+  exams: {
+    list: (page?: string) => mock(() => paged<ExamSummary>([], page)),
+    get: (_id: string): Promise<ExamDetail> => noExams(),
+    create: (_input: ExamInput): Promise<ExamDetail> => noExams(),
+    update: (_id: string, _input: ExamUpdateInput): Promise<ExamDetail> => noExams(),
+    remove: (_id: string): Promise<{ ok: boolean }> => noExams(),
+    saveQuestion: (_id: string, _qid: string, _input: ExamQuestionInput): Promise<ExamQuestion> =>
+      noExams(),
+    setImage: (_id: string, _qid: string, _data: string | null): Promise<ExamQuestion> => noExams(),
+    saveKey: (_id: string, _answers: { no: number; answer: string }[]): Promise<ExamDetail> =>
+      noExams(),
+    candidates: (_id: string): Promise<ExamCandidate[]> => noExams(),
+    resetPin: (_id: string, _candidateId: string): Promise<{ pin: string }> => noExams(),
+    start: (_id: string): Promise<ExamDetail> => noExams(),
+    end: (_id: string): Promise<ExamDetail> => noExams(),
+    addTime: (_id: string, _minutes: number, _candidateId?: string): Promise<{ changed: number }> =>
+      noExams(),
+    release: (_id: string, _released: boolean): Promise<ExamDetail> => noExams(),
+    results: (_id: string): Promise<ExamResults> => noExams(),
   },
 
   enquiries: {

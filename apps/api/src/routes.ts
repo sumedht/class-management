@@ -2,7 +2,7 @@
  * HTTP routes under /api/v1. Each route is thin: read the request, call one service,
  * return its result. Permissions and validation live in the services.
  */
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from './db/client';
 import type { Mailer } from './lib/mail';
 import { SESSION } from './lib/auth';
@@ -11,6 +11,8 @@ import * as attendance from './services/attendance';
 import * as batches from './services/batches';
 import * as reset from './services/passwordReset';
 import * as auth from './services/auth';
+import * as exams from './services/exams';
+import * as room from './services/examRoom';
 import * as fees from './services/fees';
 import * as office from './services/office';
 import * as overview from './services/overview';
@@ -163,6 +165,129 @@ export function registerRoutes(
     const b = req.body as { marks?: unknown; cleared?: unknown } | null;
     return tests.saveMarks(db, req.actor, (req.params as P).id!, b?.marks, b?.cleared);
   });
+
+  /* ----------------------------------------------------------- online exams (staff) */
+  const picture = (reply: FastifyReply, img: { mime: string; data: Buffer }, cache: string) =>
+    reply.header('Cache-Control', cache).type(img.mime).send(img.data);
+
+  app.get('/exams', (req) => exams.listExams(db, req.actor, (req.query as Q).page));
+  app.post('/exams', (req) => exams.createExam(db, req.actor, req.body as never));
+  app.get('/exams/:id', (req) => exams.getExam(db, req.actor, (req.params as P).id!));
+  app.patch('/exams/:id', (req) =>
+    exams.updateExam(db, req.actor, (req.params as P).id!, req.body as never),
+  );
+  app.delete('/exams/:id', (req) => exams.deleteExam(db, req.actor, (req.params as P).id!));
+  app.put('/exams/:id/questions/:qid', (req) => {
+    const p = req.params as P;
+    return exams.updateQuestion(db, req.actor, p.id!, p.qid!, req.body as never);
+  });
+  app.put('/exams/:id/questions/:qid/image', (req) => {
+    const p = req.params as P;
+    const data = (req.body as { data?: unknown } | null)?.data;
+    return exams.setImage(db, req.actor, p.id!, p.qid!, data);
+  });
+  app.get('/exams/:id/images/:imageId', async (req, reply) => {
+    const p = req.params as P;
+    const img = await exams.getImage(db, req.actor, p.id!, p.imageId!);
+    return picture(reply, img, 'private, max-age=3600');
+  });
+  app.put('/exams/:id/answer-key', (req) =>
+    exams.setAnswerKey(db, req.actor, (req.params as P).id!, req.body),
+  );
+  app.get('/exams/:id/candidates', (req) =>
+    exams.listCandidates(db, req.actor, (req.params as P).id!),
+  );
+  app.post('/exams/:id/candidates/:cid/reset-pin', (req) => {
+    const p = req.params as P;
+    return exams.resetPin(db, req.actor, p.id!, p.cid!);
+  });
+  app.post('/exams/:id/start', (req) => exams.startExam(db, req.actor, (req.params as P).id!));
+  app.post('/exams/:id/end', (req) => exams.endExam(db, req.actor, (req.params as P).id!));
+  app.post('/exams/:id/time', (req) =>
+    exams.addTime(db, req.actor, (req.params as P).id!, req.body),
+  );
+  app.post('/exams/:id/release', (req) =>
+    exams.releaseResults(
+      db,
+      req.actor,
+      (req.params as P).id!,
+      (req.body as { released?: unknown })?.released,
+    ),
+  );
+  app.get('/exams/:id/results', (req) => exams.getResults(db, req.actor, (req.params as P).id!));
+
+  /* ----------------------------------------------------------- exam room (students) */
+  const tokenOf = (req: FastifyRequest) => req.cookies[room.ROOM.cookie];
+  // The whole lab comes from one internet address, so the limit is per student, not per address.
+  const perStudent = {
+    config: {
+      rateLimit: {
+        max: 300,
+        timeWindow: '1 minute',
+        keyGenerator: (req: FastifyRequest) => room.roomKey(tokenOf(req), req.ip),
+      },
+    },
+  };
+  app.post(
+    '/exam-room/login',
+    {
+      config: {
+        rateLimit: {
+          max: 15,
+          timeWindow: '1 minute',
+          hook: 'preHandler', // the roll number is in the body
+          keyGenerator: (req: FastifyRequest) =>
+            `${req.ip}|${String((req.body as { rollNo?: unknown } | null)?.rollNo)
+              .slice(0, 40)
+              .trim()
+              .toLowerCase()}`,
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await room.login(db, req.body);
+      reply.setCookie(room.ROOM.cookie, r.token, {
+        path: '/api/v1/exam-room',
+        httpOnly: true,
+        secure: opts.cookieSecure,
+        sameSite: 'lax',
+        maxAge: room.ROOM.hours * 3600,
+      });
+      return r.state;
+    },
+  );
+  app.post('/exam-room/logout', perStudent, async (req, reply) => {
+    await room.logout(db, tokenOf(req));
+    reply.clearCookie(room.ROOM.cookie, { path: '/api/v1/exam-room' });
+    return { ok: true };
+  });
+  app.get('/exam-room', perStudent, (req) => room.state(db, tokenOf(req)));
+  app.post('/exam-room/begin', perStudent, (req) => room.begin(db, tokenOf(req)));
+  app.get('/exam-room/paper', perStudent, (req) => room.paper(db, tokenOf(req)));
+  app.get('/exam-room/images/:imageId', perStudent, async (req, reply) => {
+    const img = await room.image(db, tokenOf(req), (req.params as P).imageId!);
+    // Never kept on a shared lab PC, where the next group would find it.
+    return picture(reply, img, 'no-store');
+  });
+  app.put('/exam-room/answers', perStudent, (req) =>
+    room.save(db, tokenOf(req), req.body as never),
+  );
+  app.post('/exam-room/submit', perStudent, (req) =>
+    room.save(db, tokenOf(req), req.body as never, true),
+  );
+  app.get('/exam-room/home', perStudent, (req) => room.home(db, tokenOf(req)));
+  app.get('/exam-room/result', perStudent, (req) =>
+    room.result(db, tokenOf(req), (req.query as Q).examId),
+  );
+  app.get('/exam-room/questions', perStudent, (req) =>
+    room.questionList(db, tokenOf(req), req.query),
+  );
+  app.put('/exam-room/bookmarks/:questionId', perStudent, (req) =>
+    room.bookmark(db, tokenOf(req), (req.params as P).questionId!, req.body),
+  );
+  app.get('/exam-room/toppers', perStudent, (req) =>
+    room.toppers(db, tokenOf(req), (req.query as Q).month),
+  );
 
   /* ----------------------------------------------------------- office */
   app.get('/enquiries', (req) => office.listEnquiries(db, req.actor, req.query as Q));

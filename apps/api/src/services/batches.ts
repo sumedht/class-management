@@ -30,6 +30,7 @@ const details = (db: DbOrTx, where?: SQL) =>
       canDelete: sql<boolean>`not exists (select 1 from students s where s.batch_id = batches.id)
         and not exists (select 1 from tests t where t.batch_id = batches.id)
         and not exists (select 1 from attendance_sessions x where x.batch_id = batches.id)
+        and not exists (select 1 from exam_batches eb where eb.batch_id = batches.id)
         and not exists (select 1 from payments p where p.batch_id = batches.id)`,
     })
     .from(batches)

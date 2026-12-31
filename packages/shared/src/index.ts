@@ -887,3 +887,413 @@ export function parseBulkRows(text: string): BulkRow[] {
     };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Online exams                                                        */
+/* ------------------------------------------------------------------ */
+
+export const QUESTION_TYPES = ['mcq', 'numerical'] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+export const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+const smallInt = (label: string, min: number, max: number) =>
+  z.coerce
+    .number({ error: 'Enter a number' })
+    .int('Use a whole number')
+    .min(min, `${label} must be at least ${min}`)
+    .max(max, `${label} can be at most ${max}`);
+
+export const examSectionSchema = z
+  .object({
+    subject: requiredText('Subject', TEXT_MAX.subject),
+    mcq: smallInt('Questions', 0, 100),
+    numerical: smallInt('Questions', 0, 100),
+  })
+  .refine((s) => s.mcq + s.numerical > 0, {
+    path: ['mcq'],
+    message: 'Add at least one question',
+  });
+
+/** Full length mock test, or a test on one or a few chapters. Students see them in separate lists. */
+export type ExamKind = 'full' | 'chapter';
+const examSettings = z.object({
+  kind: z.enum(['full', 'chapter']).default('full'),
+  name: requiredText('Exam name', TEXT_MAX.test),
+  date: isoDate,
+  durationMin: smallInt('Time', 5, 360),
+  batchIds: z.array(z.string().uuid()).min(1, 'Pick at least one batch').max(50),
+  /** Marks for a right answer, and marks taken away for a wrong one. */
+  marksCorrect: smallInt('Marks', 1, 20),
+  marksWrongMcq: smallInt('Minus marks', 0, 20),
+  marksWrongNumerical: smallInt('Minus marks', 0, 20),
+});
+export const examSchema = examSettings.extend({
+  sections: z
+    .array(examSectionSchema)
+    .min(1, 'Add at least one subject')
+    .max(10, 'Use at most 10 subjects')
+    .refine((s) => new Set(s.map((x) => x.subject.toLowerCase())).size === s.length, {
+      message: 'Each subject can be added once',
+    })
+    .refine((s) => s.reduce((a, x) => a + x.mcq + x.numerical, 0) <= 200, {
+      message: 'An exam can have at most 200 questions',
+    }),
+});
+export type ExamInput = z.input<typeof examSchema>;
+export const examUpdateSchema = examSettings;
+export type ExamUpdateInput = z.input<typeof examUpdateSchema>;
+
+/** JEE Main Paper 1: 75 questions, 300 marks, 3 hours. Wrong numerical answers also lose a mark. */
+export const JEE_MAIN = {
+  durationMin: 180,
+  marksCorrect: 4,
+  marksWrongMcq: 1,
+  marksWrongNumerical: 1,
+  sections: [
+    { subject: 'Physics', mcq: 20, numerical: 5 },
+    { subject: 'Chemistry', mcq: 20, numerical: 5 },
+    { subject: 'Mathematics', mcq: 20, numerical: 5 },
+  ],
+};
+
+/** Everyone gets full marks for the question, used when a question turns out to be wrong. */
+export const BONUS = 'BONUS';
+const NUMBER = /^-?(\d+(\.\d+)?|\.\d+)$/;
+
+/**
+ * An answer key entry in its saved form, or null when it can't be understood.
+ * MCQ: "B", "b", "2" (= B), "A,C" (either is right). Numerical: "42", "-1.5", "2.4 to 2.6".
+ */
+export function parseAnswerKey(type: QuestionType, input: string): string | null {
+  const v = input.trim().toUpperCase();
+  if (v === BONUS) return BONUS;
+  if (type === 'mcq') {
+    const parts = v
+      .replace(/[()]/g, '')
+      .split(/\s*(?:,|\/|\bOR\b)\s*/)
+      .map((p) => (/^[1-4]$/.test(p) ? OPTION_LETTERS[Number(p) - 1]! : p));
+    if (!parts.every((p) => /^[A-D]$/.test(p))) return null;
+    return [...new Set(parts)].sort().join(',');
+  }
+  const range = v.split(/\s+TO\s+/);
+  if (range.length > 2 || !range.every((p) => NUMBER.test(p))) return null;
+  const n = range.map(Number);
+  if (n.length === 1) return String(n[0]);
+  return n[0]! <= n[1]! ? `${n[0]} to ${n[1]}` : null;
+}
+
+/** What a student may send: a letter, or a number. */
+export const isStudentAnswer = (type: QuestionType, v: string) =>
+  type === 'mcq' ? /^[A-D]$/.test(v) : v.length <= 12 && NUMBER.test(v);
+
+/**
+ * Reads a pasted answer key, one question per line: "1 B", "2. C", "21) 45", "22 2.4 to 2.6".
+ * Lines that can't be read are returned in `bad`, never guessed.
+ */
+export function parseKeyText(text: string, typeOf: (no: number) => QuestionType | undefined) {
+  const answers = new Map<number, string>();
+  const bad: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = /^\s*(?:q\.?\s*)?(\d{1,3})(?:\s*[.):-]?\s+|\s*[.):-]\s*(?=[(A-Da-d]))(.+)$/i.exec(
+      line,
+    );
+    const no = m ? Number(m[1]) : 0;
+    const type = m ? typeOf(no) : undefined;
+    const key = type ? parseAnswerKey(type, m![2]!) : null;
+    if (key === null || answers.has(no)) bad.push(line.trim());
+    else answers.set(no, key);
+  }
+  return { answers, bad };
+}
+
+export const examQuestionSchema = z.object({
+  text: z.string().trim().max(4000, 'Use at most 4000 characters'),
+  /** Empty when the options are inside the question picture. */
+  options: z.array(z.string().trim().max(500, 'Use at most 500 characters')).max(4),
+  /** Optional, for Chapter Strengths. */
+  chapter: z.string().trim().max(60, 'Use at most 60 characters').default(''),
+  answer: z.string().trim().max(60, 'This answer is too long'),
+  solution: z.string().trim().max(4000, 'Use at most 4000 characters'),
+});
+export type ExamQuestionInput = z.input<typeof examQuestionSchema>;
+
+/** Why a question can't be used yet, or null when it is ready. */
+export function questionProblem(
+  q: Pick<ExamQuestion, 'type' | 'text' | 'imageId' | 'options' | 'answer'>,
+): string | null {
+  if (!q.text && !q.imageId) return 'No question yet';
+  if (q.type === 'mcq') {
+    const filled = q.options.filter(Boolean).length;
+    if (filled > 0 && filled < 4) return 'Some options are empty';
+    if (filled === 0 && !q.imageId) return 'Options are missing';
+  }
+  return q.answer ? null : 'No answer';
+}
+
+export type ExamStatus = 'draft' | 'live' | 'ended';
+
+export interface ExamSummary {
+  id: string;
+  kind: ExamKind;
+  name: string;
+  date: string;
+  durationMin: number;
+  status: ExamStatus;
+  resultsReleased: boolean;
+  batchIds: string[];
+  batchNames: string[];
+  questionCount: number;
+  readyCount: number;
+  students: number;
+}
+
+/** As staff see it, with the answer. */
+export interface ExamQuestion {
+  id: string;
+  /** 1, 2, 3 ... through the whole paper. */
+  no: number;
+  subject: string;
+  type: QuestionType;
+  chapter: string;
+  text: string;
+  imageId: string | null;
+  options: string[];
+  answer: string;
+  solution: string;
+}
+
+export interface ExamDetail extends ExamSummary {
+  marksCorrect: number;
+  marksWrongMcq: number;
+  marksWrongNumerical: number;
+  questions: ExamQuestion[];
+}
+
+/**
+ * waiting: the exam has not started. ready: can start now. writing: clock running.
+ * submitted: finished or out of time. missed: the exam ended before they started.
+ */
+export type CandidatePhase = 'waiting' | 'ready' | 'writing' | 'submitted' | 'missed';
+
+export interface ExamCandidate {
+  id: string;
+  name: string;
+  rollNo: string;
+  batchName: string;
+  pin: string;
+  phase: CandidatePhase;
+  signedIn: boolean;
+  locked: boolean;
+  answered: number;
+  /** When this student's time ends. Only while writing. */
+  endsAt: string | null;
+  /** Times the student left the exam window. */
+  away: number;
+}
+
+export interface SubjectScore {
+  subject: string;
+  marks: number;
+  maxMarks: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  seconds: number;
+}
+
+export interface ExamResultRow {
+  candidateId: string;
+  name: string;
+  rollNo: string;
+  batchName: string;
+  rank: number;
+  marks: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  subjects: SubjectScore[];
+}
+
+export interface ExamResults {
+  maxMarks: number;
+  rows: ExamResultRow[];
+  /** Students who have not finished, or never started. */
+  pending: number;
+  questions: {
+    no: number;
+    subject: string;
+    answer: string;
+    correct: number;
+    wrong: number;
+    skipped: number;
+  }[];
+}
+
+/* What the student's exam screen gets. Answers appear only after results are released. */
+
+export interface ExamRoomState {
+  student: { name: string; rollNo: string; batchName: string };
+  exam: {
+    id: string;
+    kind: ExamKind;
+    name: string;
+    durationMin: number;
+    marksCorrect: number;
+    marksWrongMcq: number;
+    marksWrongNumerical: number;
+    sections: { subject: string; mcq: number; numerical: number }[];
+  };
+  phase: CandidatePhase;
+  resultsReleased: boolean;
+  /** Server clock, so a wrong clock on a lab PC doesn't matter. */
+  now: string;
+  endsAt: string | null;
+}
+
+export interface RoomQuestion {
+  id: string;
+  no: number;
+  subject: string;
+  type: QuestionType;
+  text: string;
+  imageId: string | null;
+  options: string[];
+}
+
+export interface RoomAnswer {
+  questionId: string;
+  value: string | null;
+  marked: boolean;
+  /** Time spent on the question so far. */
+  seconds: number;
+}
+
+export interface ExamPaper {
+  questions: RoomQuestion[];
+  /** One entry for every question already opened. */
+  answers: RoomAnswer[];
+  away: number;
+}
+
+export const roomSaveSchema = z.object({
+  answers: z
+    .array(
+      z.object({
+        questionId: z.string().uuid(),
+        value: z.string().max(12).nullable(),
+        marked: z.boolean(),
+        seconds: z.number().int().min(0).max(86_400),
+      }),
+    )
+    .max(200),
+  away: z.number().int().min(0).max(10_000),
+});
+export type RoomSaveInput = z.input<typeof roomSaveSchema>;
+
+export type Verdict = 'correct' | 'wrong' | 'skipped';
+export interface ReviewQuestion extends RoomQuestion {
+  chapter: string;
+  answer: string;
+  solution: string;
+  given: string | null;
+  verdict: Verdict;
+  marks: number;
+  seconds: number;
+  /** Kept by the student for revision. */
+  bookmarked: boolean;
+}
+/** A question of any finished test, for the chapter and bookmark lists. */
+export interface SavedQuestion extends ReviewQuestion {
+  examName: string;
+}
+
+/** One chapter, over every finished exam of the student whose results are out. */
+export interface ChapterStrength {
+  subject: string;
+  chapter: string;
+  correct: number;
+  attempted: number;
+  asked: number;
+}
+/** Accuracy is right answers out of attempted ones. */
+export const strengthOf = (c: ChapterStrength) =>
+  !c.attempted
+    ? 'Not yet tested'
+    : c.correct / c.attempted >= 0.7
+      ? 'Good'
+      : c.correct / c.attempted >= 0.4
+        ? 'Needs improvement'
+        : 'Weak';
+
+export interface RoomResult {
+  exam: { id: string; name: string; kind: ExamKind; date: string; durationMin: number };
+  leaders: { rank: number; name: string; marks: number }[];
+  marks: number;
+  maxMarks: number;
+  rank: number;
+  of: number;
+  average: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  subjects: SubjectScore[];
+  questions: ReviewQuestion[];
+}
+
+/** One test in the student's list. Marks only when they finished it and results are out. */
+export interface RoomTest {
+  id: string;
+  name: string;
+  kind: ExamKind;
+  date: string;
+  durationMin: number;
+  questionCount: number;
+  phase: CandidatePhase;
+  resultsReleased: boolean;
+  marks: number | null;
+  maxMarks: number;
+}
+/** Where the student can gain the most, per test: by answering more, or by fewer wrong answers. */
+export interface ExamGain {
+  kind: 'blank' | 'wrong';
+  /** Questions left empty, or answered wrong, in an average test. */
+  questions: number;
+  spareMinutes: number;
+  /** Marks this can bring at the student's own accuracy. 0 when there is nothing to go by. */
+  marks: number;
+  answeredPercent: number;
+}
+/** The student's home: everything over all their tests. */
+export interface RoomHome {
+  /** Newest first. */
+  tests: RoomTest[];
+  taken: number;
+  accuracy: number;
+  gain: ExamGain | null;
+  chapters: ChapterStrength[];
+  bookmarks: number;
+  /** The latest month (2026-12) with a full length result, for the toppers list. */
+  topperMonth: string | null;
+}
+export interface RoomToppers {
+  month: string;
+  /** Newest first. */
+  months: string[];
+  rows: {
+    rank: number;
+    name: string;
+    examName: string;
+    marks: number;
+    maxMarks: number;
+    accuracy: number;
+    me: boolean;
+  }[];
+}
+
+/** 3725 → "1 h 02 m", 95 → "1 m 35 s" */
+export function formatSeconds(s: number) {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, '0')} m` : m ? `${m} m ${s % 60} s` : `${s} s`;
+}
